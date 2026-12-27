@@ -1,0 +1,11 @@
+__pycache__/
+.venv/
+source/v6render.dll
+source/v6render.so
+*.ym
+*.pit
+*.mp3
+*.wav
+results/turbo/
+
+tools/
