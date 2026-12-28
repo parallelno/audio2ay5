@@ -74,37 +74,90 @@ def dac(audio: np.ndarray, mode: str, hz: int = RATE, xp: ModuleType = np) -> np
     return out
 
 
+FFT_SIZE = 8192
+BIN_HZ = RATE / FFT_SIZE
+ANALYSIS_BINS = 1344
+# Favour the midrange without losing bass fundamentals or chasing treble hiss.
+PITCH_WEIGHT = np.interp(np.arange(ANALYSIS_BINS) * BIN_HZ,
+                         [0, 60, 200, 1000, 3500, 8200], [0.45, 0.7, 1, 1.15, 1, 0.45])
+
+
 def peaks(spectrum: np.ndarray, count: int) -> list[tuple[float, float]]:
-    """Greedily fit square-wave partials, interpolating between FFT bins."""
-    remaining = spectrum.copy()
-    remaining[:6] = 0
-    remaining[-2:] = 0
+    """Rank actual peaks by audibility and support from their harmonics."""
+    local = (spectrum[1:-1] > spectrum[:-2]) & (spectrum[1:-1] >= spectrum[2:])
+    # Reject Hann side lobes and random peaks in broadband percussion.
+    threshold = max(0.002, 0.035 * spectrum.max(), 4 * np.median(spectrum))
+    bins = np.flatnonzero(local & (spectrum[1:-1] >= threshold)) + 1
+    bins = bins[bins >= 6]
+    if not len(bins):
+        return []
+    a, b, c = spectrum[bins-1], spectrum[bins], spectrum[bins+1]
+    centers = bins + 0.5 * (c-a) / (2*b-a-c)
+    # Require energy at the fundamental: never invent a subharmonic of a lone note.
+    support = np.zeros_like(b)
+    for harmonic in (2, 3, 4, 5):
+        indices = np.rint(centers*harmonic).astype(int)
+        valid = indices < len(spectrum)
+        support[valid] += np.minimum(b[valid], spectrum[indices[valid]]) / harmonic
+    weights = PITCH_WEIGHT[bins] * (1 + support/b)
+    remaining = b.copy()
     voices = []
     for _ in range(count):
-        k = int(remaining.argmax())
+        k = int((remaining * weights).argmax())
         amp = remaining[k]
-        if amp < 0.002:
+        if amp < threshold:
             break
-        a, b, c = remaining[k-1:k+2]
-        delta = 0.5 * (c-a) / max(2*b-a-c, 1e-12)
-        center = k + delta
-        voices.append((center * RATE / 8192, amp))
-        remaining[k-5:k+6] = 0
+        center = centers[k]
+        voices.append((center * BIN_HZ, amp))
+        remaining[np.abs(centers-center) < 5] = 0
         for h in (3, 5, 7, 9):
-            j = round(center * h)
-            remaining[j-2:j+3] -= amp / h
+            remaining[np.abs(centers-center*h) < 3] -= amp / h
+        remaining[remaining < threshold] = 0
     return voices
 
 
 def spectra(padded: np.ndarray, hop: int, count: int, xp: ModuleType):
-    window = np.hanning(4096)
-    scale = window.sum() / 2
-    taper = xp.asarray(window)
-    windows = np.lib.stride_tricks.sliding_window_view(padded, len(window))[::hop]
+    def taper(size):
+        window = np.hanning(size)
+        return xp.asarray(window * (2 / window.sum()))
+
+    long = taper(4096)
+    short = taper(2048)
+    windows = np.lib.stride_tricks.sliding_window_view(padded, 4096)[::hop]
     for start in range(0, count, 512):
         block = xp.asarray(windows[start:min(start+512, count)])
-        batch = xp.abs(xp.fft.rfft(block * taper, 8192, axis=1)[:, :1344]) / scale
-        yield from (batch if xp is np else batch.get())
+        sustained = xp.abs(xp.fft.rfft(block * long, FFT_SIZE, axis=1)[:, :ANALYSIS_BINS])
+        attack = xp.abs(xp.fft.rfft(block[:, 1024:3072] * short, FFT_SIZE, axis=1)[:, :ANALYSIS_BINS])
+        if xp is not np:
+            sustained, attack = sustained.get(), attack.get()
+        for wide, narrow in zip(sustained, attack):
+            # Compare window energies after compensating for different FFT lobe widths.
+            ratio = np.linalg.norm(narrow) / max(1e-10, np.sqrt(2) * np.linalg.norm(wide))
+            blend = min(1.0, max(0.0, 2 * abs(ratio - 1) - 0.2))
+            yield wide + blend * (narrow-wide), narrow
+
+
+def assign(voices: list[tuple[float, float]], last: np.ndarray, free: set[int]):
+    """Reserve close pitch matches before allocating newly appearing voices."""
+    pending = voices[:len(free)]
+    matches = sorted((abs(last[ch]-freq)/freq, i, ch)
+                     for i, (freq, _) in enumerate(pending) for ch in free if last[ch])
+    channels = {}
+    for distance, i, ch in matches:
+        if distance > 0.06:
+            break
+        if ch in free and i not in channels:
+            channels[i] = ch
+            free.remove(ch)
+    for i, (freq, amp) in enumerate(pending):
+        if i in channels:
+            ch = channels[i]
+            if abs(last[ch]-freq) < 0.004*freq:
+                freq = last[ch]
+        else:
+            ch = min(free, key=lambda c: abs(last[c]-freq) / freq if last[c] else 0.3)
+            free.remove(ch)
+        yield ch, freq, amp
 
 
 def synth(audio: np.ndarray, mode: str, xp: ModuleType = np, *, hz: int = 50) -> np.ndarray:
@@ -116,37 +169,41 @@ def synth(audio: np.ndarray, mode: str, xp: ModuleType = np, *, hz: int = 50) ->
     timer = mode == "dual-pit"
     frames = np.zeros(((len(audio)+hop-1)//hop, chips*11 + int(timer)), np.uint16)
     last = np.zeros(chips*3)
-    for index, spectrum in enumerate(spectra(padded, hop, len(frames), xp)):
+    for index, (spectrum, attack) in enumerate(spectra(padded, hop, len(frames), xp)):
         frame = frames[index]
         start = index * hop
-        voices = peaks(spectrum, chips*3 + int(timer))
         # Match dynamics to the short frame, not the overlapping FFT window.
         rms = np.mean(audio[start:start+hop] ** 2) ** 0.5
-        energy = np.linalg.norm(spectrum)
-        flatness = np.median(spectrum[300:]) / max(spectrum.max(), 1e-9)
-        hiss = min(1.0, 12 * flatness) * rms if energy else 0
-        gain = min(5.0, 3 * rms / max(np.linalg.norm([v for _, v in voices]), 1e-9))
+        frame[7:chips*11:11] = 63
         if timer:
             frame[-1] = 2  # ultrasonic idle
+        if rms == 0:
+            last.fill(0)
+            continue
+        voices = peaks(spectrum, chips*3 + int(timer))
+        # Median band levels reject isolated pitched partials. Brighter attacks
+        # need a faster noise clock than low, snare-like bursts.
+        mid = np.median(attack[160:480])
+        high = np.median(attack[480:])
+        hiss = min(0.6*rms if voices else rms, 6*mid + 10*high)
+        tonal = np.sqrt(rms*rms-hiss*hiss)
+        gain = min(5.0, 3 * tonal / max(np.linalg.norm([v for _, v in voices]), 1e-9))
+        if timer:
             for j, (freq, amp) in enumerate(voices):
                 if 30 <= freq <= 330 and amp * gain >= 0.65:
                     frame[-1] = round(PIT_CLOCK / freq)
                     voices.pop(j)
                     break
         free = set(range(chips*3))
-        for i in range(chips):
-            frame[i*11+7] = 63
         if hiss > 0.008:
             ch = chips*3-1
             free.remove(ch)
             offset = (chips-1)*11
-            frame[offset+6] = int(np.clip(22 - flatness * 100, 2, 28))
+            frame[offset+6] = 12 if high > mid else 18 if high > mid*0.4 else 22
             frame[offset+7] = 31
             frame[offset+10] = np.abs(LEVEL - min(1, 3*hiss)*10000).argmin()
             last[ch] = 0
-        for freq, amp in voices[:len(free)]:
-            ch = min(free, key=lambda c: abs(last[c]-freq) / freq if last[c] else 0.3)
-            free.remove(ch)
+        for ch, freq, amp in assign(voices, last, free):
             last[ch] = freq
             offset, slot = divmod(ch, 3)
             offset *= 11

@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 
 from audio2ay import decode, output
-from chips import MODES, PROFILES, RATE, load, render, render_synth, save
+from chips import AY_CLOCK, MODES, PROFILES, RATE, load, render, render_synth, save
 from encode import dac, synth
 from turbosound import export_ts, song_parts, unpack_pt3
 
@@ -85,6 +85,32 @@ class AudioTests(unittest.TestCase):
             self.assertEqual(first[500], 0)
             self.assertGreater(np.std(second), 0.05)
             np.testing.assert_allclose(render_synth(pair), first + second, atol=1e-6)
+
+    def test_square_wave_partial_uses_one_voice(self):
+        t = np.arange(RATE // 5) / RATE
+        audio = np.sin(2*np.pi*220*t) + np.sin(2*np.pi*660*t)/3
+        steady = synth(audio, "dual")[3:-3]
+        np.testing.assert_array_equal(steady[:, 7], 62)
+        np.testing.assert_array_equal(steady[:, 18], 63)
+        periods = steady[:, 0] + 256*steady[:, 1]
+        np.testing.assert_allclose(AY_CLOCK / (16*periods), 220, atol=1)
+
+    def test_louder_note_does_not_steal_held_voice(self):
+        t = np.arange(RATE // 2) / RATE
+        audio = 0.1*np.sin(2*np.pi*440*t) + (t >= 0.25)*0.4*np.sin(2*np.pi*390*t)
+        frames = synth(audio, "dual")
+        periods = frames[:, 0] + 256*frames[:, 1]
+        np.testing.assert_allclose(AY_CLOCK / (16*periods[[6, 20]]), 440, atol=6)
+        self.assertGreater(frames[20, 9], frames[20, 8])
+
+    def test_noise_burst_does_not_leak_into_silence(self):
+        audio = np.zeros(9000)
+        audio[3000:6000] = np.random.default_rng(42).normal(0, 0.2, 3000)
+        frames = synth(audio, "dual")
+        np.testing.assert_array_equal(frames[3:6, 18] & 32, 0)
+        self.assertTrue(np.all(frames[3:6, 21] > 0))
+        np.testing.assert_array_equal(frames[[2, 6], 7], 63)
+        np.testing.assert_array_equal(frames[[2, 6], 18], 63)
 
     def test_100hz_synth(self):
         t = np.arange(RATE // 5) / RATE

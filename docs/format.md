@@ -27,10 +27,18 @@ Small hardware gain errors can dominate the calculated quantization error.
 
 ## 50 Hz playback
 
-Every 20 ms, analyze an overlapping 4096-sample Hann window at 50 kHz,
-interpolate spectral maxima, suppress odd partials already covered by
-square waves and allocate nearby pitches to the same channels. Short-frame
-RMS controls dynamics. Broadband energy can reserve a noise channel.
+Every 20 ms (10 ms for the 100 Hz demo), analyze centered 4096- and
+2048-sample Hann windows at 50 kHz. Both use an 8192-point FFT. A change
+in energy between the windows shifts the blend toward the shorter window
+for attacks and releases. Interpolated local peaks are ranked by midrange
+audibility and support from harmonics 2–5. The encoder suppresses odd
+partials already covered by square waves and reserves channels for continuing
+pitches before assigning new ones. Pitch changes below 0.4% on a matched
+voice keep the previous frequency to reduce jitter.
+
+Median levels near 1–3 and 3–8 kHz in the short window set the noise
+level and period. Brighter bursts use a faster noise clock. Short-frame
+RMS controls the overall dynamics, with energy reserved for percussion.
 For `dual-pit`, sufficiently strong bass uses counter 0 in square wave
 mode 3, binary LSB then MSB (control 36h). Divisor 2 idles above audibility.
 The [native bridge](../source/v6render.cpp) calls v6emul's `AYWrapper`

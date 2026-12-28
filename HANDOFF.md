@@ -116,10 +116,10 @@ grow with duration. Use full music for decisions, not just test tones.
   lose timbre, attacks and percussion. v4 works on audio directly. FFmpeg
   downmixes/resamples to mono; DC is removed and peaks normalized.
 * [encode.py](source/encode.py), synth: 50,000 samples/s input, 1,000 samples
-  per frame. Overlapping 4,096-point Hann windows, 8,192-point real FFT,
-  interpolated spectral maxima, greedy square-wave fitting with odd harmonic
-  suppression, nearby-pitch voice assignment, short-window RMS dynamics and
-  broadband noise detection. R0-R5 set periods, R6 noise period, R7 mixer,
+  per frame (500 at 100 Hz). Adaptive 4,096/2,048-point Hann windows,
+  8,192-point real FFT, harmonic and midrange peak weighting, odd partial
+  suppression, continuing-voice priority, short-window RMS dynamics and
+  two-band noise detection. R0-R5 set periods, R6 noise period, R7 mixer,
   R8-R10 fixed volumes. AY clock / (16 x period) gives tone frequency.
   A high-energy bass component can use i8253 counter 0 in mode 3 at 1.5 MHz.
   Reload 2 is ultrasonic idle. On chiptune 01 the PIT was active in only
