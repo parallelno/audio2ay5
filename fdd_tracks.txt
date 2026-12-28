@@ -1,0 +1,11 @@
+samples\long_real\02.m4a
+samples\long_real\01.m4a
+samples\long_real\04.m4a
+samples\long_suno\Dungeon_Ore.mp3
+samples\long_suno\Goblins_Lair.mp3
+samples\long_suno\Pixel_Hearthbeat.mp3
+samples\long_suno\PixelQuest.mp3
+samples\long_suno\PixelQuest(1).mp3
+samples\long_suno\The_Dragons_Lair.mp3
+samples\long_suno\The_Forgotten_Sanctum.mp3
+samples\long_suno\The_Last_Pixel.mp3

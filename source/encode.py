@@ -107,8 +107,10 @@ def spectra(padded: np.ndarray, hop: int, count: int, xp: ModuleType):
         yield from (batch if xp is np else batch.get())
 
 
-def synth(audio: np.ndarray, mode: str, xp: ModuleType = np) -> np.ndarray:
-    hop = RATE // 50
+def synth(audio: np.ndarray, mode: str, xp: ModuleType = np, *, hz: int = 50) -> np.ndarray:
+    if hz not in (50, 100):
+        raise ValueError("Synth requires 50 or 100 Hz")
+    hop = RATE // hz
     padded = np.pad(audio, (2048-hop//2, 2048+hop))
     chips = 1 if mode == "ay" else 2
     timer = mode == "dual-pit"

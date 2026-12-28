@@ -10,7 +10,7 @@ import numpy as np
 from audio2ay import decode, output
 from chips import MODES, PROFILES, RATE, load, render, render_synth, save
 from encode import dac, synth
-from turbosound import export_ts, song_parts
+from turbosound import export_ts, song_parts, unpack_pt3
 
 V3 = Path(__file__).resolve().parents[2] / "audio2ay3"
 
@@ -31,49 +31,6 @@ def similarity(x, y):
 
     a, b = features(x), features(y)
     return (a @ b) / (np.linalg.norm(a) * np.linalg.norm(b))
-
-
-def unpack_pt3(data):
-    """Read the PT3 commands used by the exporter back into R0-R10."""
-    def word(pos):
-        return struct.unpack_from("<H", data, pos)[0]
-
-    patterns = []
-    for position in data[201:201+data[101]]:
-        channels = []
-        for ch in range(3):
-            ptr = word(word(103) + 2*(position + ch))
-            rows = []
-            volume, sample, noise = 15, 1, 0
-            while data[ptr]:
-                op = data[ptr]
-                ptr += 1
-                if op == 0xb1 and data[ptr] == 1:
-                    ptr += 1
-                elif 0x20 <= op <= 0x3f:
-                    noise = op & 31
-                elif 0xd1 <= op <= 0xef:
-                    sample = op - 0xd0
-                elif 0xc1 <= op <= 0xcf:
-                    volume = op & 15
-                elif op == 3 and data[ptr] == 0x50:
-                    base = word(105 + 2*sample)
-                    line = data[ptr+1]
-                    if line >= data[base+1]:
-                        raise ValueError("invalid PT3 sample position")
-                    ptr += 2
-                    offset = base + 2 + 4*line
-                    period = (0xc22 + word(offset+2)) & 4095
-                    flags = data[offset+1]
-                    rows.append((period, noise, ((flags >> 4) & 9) << ch,
-                                 volume if flags & 15 else 0))
-                else:
-                    raise ValueError(f"unexpected PT3 opcode {op}")
-            channels.append(rows)
-        for row in zip(*channels, strict=True):
-            periods = [b for p, *_ in row for b in (p & 255, p >> 8)]
-            patterns.append([*periods, row[0][1], sum(v[2] for v in row), *(v[3] for v in row)])
-    return np.array(patterns)
 
 
 class AudioTests(unittest.TestCase):
@@ -128,6 +85,18 @@ class AudioTests(unittest.TestCase):
             self.assertEqual(first[500], 0)
             self.assertGreater(np.std(second), 0.05)
             np.testing.assert_allclose(render_synth(pair), first + second, atol=1e-6)
+
+    def test_100hz_synth(self):
+        t = np.arange(RATE // 5) / RATE
+        audio = np.sin(2*np.pi*440*t) * np.where((np.arange(len(t))//500) % 2, 0.2, 0)
+        frames = synth(audio, "dual", hz=100)
+        self.assertEqual(frames.shape, (20, 22))
+        self.assertFalse(np.array_equal(frames[::2], frames[1::2]))
+        streams = [np.pad(chip.astype(np.uint8), ((0, 0), (0, 5)))
+                   for chip in np.split(frames, 2, axis=1)]
+        pcm = render(100, streams)
+        self.assertEqual(len(pcm), len(audio))
+        self.assertGreater(np.std(pcm), 0.01)
 
     def test_short_tracks(self):
         tracks = sorted((V3 / "samples" / "short").glob("*"))

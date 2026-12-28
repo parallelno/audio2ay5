@@ -47,8 +47,9 @@ different filtering may sound different. Use AY-3-8910, mono, 1.75 MHz.
 
 At 3 MHz the 8080 has 300 clocks per 10 kHz sample and 60 per 50 kHz
 sample. `cpu_i8080.cpp` charges 12 clocks per OUT (D3), 4 per MOV A,r,
-12 per POP B. `io.cpp` maps one AY. Two AYs assume extra hardware with
-independently addressable ports.
+12 per POP B. The [TurboSound demo](../v6turbosound/README.md) uses two
+AY chips on shared ports at 50 Hz. The following limits concern faster
+waveform playback, not the demo.
 
 * **50 kHz:** a frame changing all three AY volumes needs at least five
   OUTs even if the first register is preselected. That consumes all 60
@@ -89,9 +90,9 @@ from disks, not relying on uninterrupted real-time floppy reads.
 * `.pit` = ASCII `PIT4`, little-endian uint16 frame rate, uint32 frame
   count, then one little-endian uint16 count per frame. Mode follows the
   frame rate as above. Load only the low byte for mode 0.
-* v6emul uses 15h for AY register selection, 14h for data, 08h for PIT
-  control and 0Bh for counter 0. A second AY requires an expansion or host
-  emulation; no second port mapping is assumed.
+* v6emul `39a589e` uses 15h for chip selection (FEh first, FFh second)
+  and register selection (00h-0Fh), 14h for data, 08h for PIT control
+  and 0Bh for counter 0. A physical Vector needs TurboSound-compatible hardware.
 
 Reference: `tools\v6emul\libs\v6core` (`include\core\sound_ay8910.h`,
 `src\timer_i8253.cpp`, `src\io.cpp`, `src\audio.cpp`).

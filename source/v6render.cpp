@@ -7,7 +7,8 @@
 #define EXPORT
 #endif
 
-static void write_frame(SoundAY8910& ay, const uint8_t* frame) {
+template<class Chip>
+static void write_frame(Chip& ay, const uint8_t* frame) {
     for (int reg = 0; reg < 11; ++reg) {
         ay.Write(1, reg);
         ay.Write(0, frame[reg]);
@@ -15,9 +16,14 @@ static void write_frame(SoundAY8910& ay, const uint8_t* frame) {
 }
 
 extern "C" EXPORT void render_synth(const uint8_t* first, const uint8_t* second,
-                                    const uint16_t* pit, size_t count, float* pcm) {
+                                    const uint16_t* pit, size_t count, int samples_per_frame, float* pcm) {
+#if V6_TURBOSOUND
+    TurboSound pair;
+    AYWrapper mixer(pair);
+#else
     SoundAY8910 a, b;
     AYWrapper left(a), right(b);
+#endif
     dev::TimerI8253 timer;
     if (pit) {
         // Start with a settled ultrasonic idle carrier, not a startup transient.
@@ -28,19 +34,32 @@ extern "C" EXPORT void render_synth(const uint8_t* first, const uint8_t* second,
             timer.Clock(1);
     }
     for (size_t frame = 0; frame < count; ++frame) {
+#if V6_TURBOSOUND
+        pair.Write(1, 0xfe);
+        write_frame(pair, first + 16 * frame);
+        if (second) {
+            pair.Write(1, 0xff);
+            write_frame(pair, second + 16 * frame);
+        }
+#else
         write_frame(a, first + 16 * frame);
         if (second)
             write_frame(b, second + 16 * frame);
+#endif
         if (pit) {
             timer.Write(0, pit[frame] & 255);
             timer.Write(0, pit[frame] >> 8);
         }
-        for (int sample = 0; sample < 1000; ++sample) {
+        for (int sample = 0; sample < samples_per_frame; ++sample) {
             float sum = 0;
             for (int tick = 0; tick < 30; ++tick) {
+#if V6_TURBOSOUND
+                sum += mixer.Clock(2);
+#else
                 sum += left.Clock(2);
                 if (second)
                     sum += right.Clock(2);
+#endif
                 if (pit)
                     sum += timer.Clock(1);
             }

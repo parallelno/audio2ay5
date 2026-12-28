@@ -1,0 +1,7 @@
+samples\long_real\02.m4a
+samples\long_real\01.m4a
+samples\long_real\04.m4a
+samples\long_real2\Discoteka Avaria - Novogodnya.m4a
+samples\long_real2\Portal-Still Alive.m4a
+samples\long_real2\Robocop 3 NES.m4a
+samples\gobliiins\g1final.mp3

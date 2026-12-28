@@ -83,25 +83,31 @@ def load(path: Path, mode: str) -> tuple[int, list[np.ndarray]]:
     return hz, streams
 
 
-def render_synth(streams: list[np.ndarray]) -> np.ndarray:
+def render_synth(streams: list[np.ndarray], hz: int = 50) -> np.ndarray:
+    if hz not in (50, 100):
+        raise ValueError("Synth requires 50 or 100 Hz")
     source = Path(__file__).resolve()
     core = source.parents[1] / "tools" / "v6emul" / "libs" / "v6core"
+    if not core.is_dir():
+        core = source.parents[2] / "v6emul" / "libs" / "v6core"
     if not core.is_dir():
         core = source.parents[3] / "tools" / "v6emul" / "libs" / "v6core"
     bridge = source.with_name("v6render.cpp")
     timer = core / "src" / "timer_i8253.cpp"
     headers = core / "include" / "core"
     inputs = [bridge, timer, headers / "sound_ay8910.h", headers / "timer_i8253.h"]
+    turbo = "class TurboSound" in inputs[2].read_text(encoding="utf-8")
     library = bridge.with_suffix(".dll" if os.name == "nt" else ".so")
     if not library.exists() or any(p.stat().st_mtime > library.stat().st_mtime for p in inputs):
         with tempfile.TemporaryDirectory(dir=source.parent) as tmp:
             built = Path(tmp) / library.name
-            subprocess.run(["g++", "-O3", "-std=c++17", "-shared", "-fPIC", "-I",
+            subprocess.run(["g++", "-O3", "-std=c++17", "-shared", "-fPIC",
+                            f"-DV6_TURBOSOUND={int(turbo)}", "-I",
                             str(core / "include"), str(bridge), str(timer), "-o", str(built)],
                            check=True)
             built.replace(library)
     run = ctypes.CDLL(str(library)).render_synth
-    run.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_size_t, ctypes.c_void_p]
+    run.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_size_t, ctypes.c_int, ctypes.c_void_p]
     run.restype = None
     count = len(streams[0])
     if not 1 <= len(streams) <= 3 or any(
@@ -111,14 +117,14 @@ def render_synth(streams: list[np.ndarray]) -> np.ndarray:
         raise ValueError("invalid synth register buffers")
     buffers = [np.ascontiguousarray(a) for a in streams]
     pointers = [a.ctypes.data for a in buffers] + [None] * (3 - len(buffers))
-    pcm = np.empty(count * (RATE // 50), dtype=np.float32)
-    run(*pointers, count, pcm.ctypes.data)
+    pcm = np.empty(count * (RATE // hz), dtype=np.float32)
+    run(*pointers, count, RATE // hz, pcm.ctypes.data)
     return pcm.astype(float)
 
 
 def render(hz: int, streams: list[np.ndarray]) -> np.ndarray:
-    if hz == 50:
-        mix = render_synth(streams)
+    if hz in (50, 100):
+        mix = render_synth(streams, hz)
     else:
         mix = np.zeros(len(streams[0]))
         for i, regs in enumerate(streams):

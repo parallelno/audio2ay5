@@ -28,7 +28,7 @@ runtime dependency of the batch converter.
    under that checkout. These three files matched the original parent
    repository copies by SHA-256. Preserve licensing and attribution.
    [chips.py](source/chips.py) prefers this project-local copy, then tries
-   the old repository location. That fallback is not a standalone install.
+   sibling `..\v6emul` and finally the old repository location.
 3. Do **not** relocate `.venv`, `__pycache__`, `source\v6render.dll` or
    `source\v6render.so`. Recreate the venv and rebuild the bridge from
    source. Have 64-bit `g++` with C++17 support, `ffmpeg` with libmp3lame,
@@ -223,7 +223,7 @@ Eight songs fit one TS each. The longest, real 05, used five parts.
 The batch ran on RTX 4090, then `PixelQuest(1).mp3` was also rerun via
 the BAT on CPU with a quoted relative path. A separate full audit read
 each M3U in order, checked the footer and chip lengths, decoded PT3 with
-`unpack_pt3` in [test_audio.py](source/test_audio.py), concatenated parts
+`unpack_pt3` (now in [turbosound.py](source/turbosound.py)), concatenated parts
 and compared R0-R10 with fresh CPU synth on both chips. All **120,205
 frames per chip (40:04.10)** matched. Re-rendering these decoded frames
 reproduced all 20 continuous MP3s byte-for-byte in the same environment.
@@ -246,9 +246,10 @@ OUTs already consume that without data loads. All three one-chip volumes
 changed on 56% of chiptune DAC samples. Not viable as implemented. At
 10 kHz there are 300 clocks: optimistic unrolled unpacked loops estimate
 114/228/250 clocks for one/two/two+timer before control overhead. One AY
-is plausible; two are tight; timer is marginal. No Vector ROM or measured
-target playback loop exists. v6emul has one AY at ports 15h/14h and PIT
-control/counter 0 at 08h/0Bh. Real dual playback needs an expansion.
+is plausible; two are tight; timer is marginal. No high-rate Vector player
+has been measured. For 50 Hz synth see the [bootable demo](v6turbosound/README.md).
+v6emul `39a589e` supports two AYs at ports 15h/14h with FEh/FFh chip
+selection. Physical dual playback needs a compatible expansion.
 
 64 KiB main RAM plus up to eight 256 KiB RAM disks, four 820 KiB raw disk
 images. Preload rather than assume sustained floppy reads. Removing

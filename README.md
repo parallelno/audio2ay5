@@ -2,9 +2,25 @@
 
 Convert audio to AY-3-8910 register streams, play them or render MP3/WAV.
 Requires Python 3.11+, NumPy and FFmpeg (including `ffplay` for listening and
-`libmp3lame` for MP3). Synth rendering also uses `g++` on PATH and this
-checkout's `tools\v6emul\libs\v6core` to build the chip bridge on first use.
+`libmp3lame` for MP3). Synth rendering also uses `g++` on PATH and
+`tools\v6emul\libs\v6core` or sibling `..\v6emul\libs\v6core` to build the chip bridge.
 No model weights, GPU or stems needed.
+
+## Vector-06C TurboSound demo
+
+For the [100 Hz player](v6turbosound100hz/README.md), edit
+[fdd_tracks100hz.txt](fdd_tracks100hz.txt) and run `make fdd100hz` or
+`make run100hz`. It reconverts the original audio and keeps per-register
+ZX0 streams compressed in the RAM disks.
+
+For the original 50 Hz player:
+
+Edit [fdd_tracks.txt](fdd_tracks.txt) to select songs in playback order.
+From the repository root, `make` builds `v6turbosound\build\turbo.fdd`
+from the corresponding local TurboSound batch exports. `make run` builds it
+and launches the executable specified by `DEVECTOR`. For just the two
+tracked songs, run `python v6turbosound\build.py`. See the
+[player guide](v6turbosound/README.md) for the toolchain, playback and video capture.
 
 ## Batch conversion for Ay_Emul
 
@@ -110,9 +126,9 @@ profiles trade storage and I/O for fidelity. At 3 MHz there are only 60
 CPU clocks per 50 kHz frame or 300 at 10 kHz. Six AY writes with register
 selection plus a timer reload can require 13 OUT instructions before data
 fetch and loop overhead. Do not assume stock hardware can sustain these
-rates. This is a host converter/player, not a Vector ROM. The checked
-v6emul core exposes one AY; dual playback models a second, equally mixed
-chip. Ordinary YM players may ignore high frame rates or lack dual/PIT support.
+rates. The Vector demo supports only 50 Hz dual synth. v6emul `39a589e`
+adds dual AY; the host bridge also supports older single-AY cores by mixing
+two instances. Ordinary YM players may ignore high frame rates or lack dual/PIT support.
 Conversion and playback buffer the track in memory; use `--seconds` for excerpts.
 
 ## Reproduce the comparison
