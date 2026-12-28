@@ -6,9 +6,9 @@ GC_STACK_SIZE = 18
 GC_BUFFER_SIZE = 256
 GC_PAGE = 0x60
 .include "sound/v6_gc_runtime_data.asm"
-.include "build/gc.asm"
+.include "gc.asm"
 
-.global ts_track, ticks
+.global ts_track, ts_start, ticks
 ts_track:   .byte 0
 ts_start:   .word 0
 ticks:      .word 0
@@ -36,12 +36,12 @@ prime:
             jnz prime
             lxi h, 0
             shld ticks
-            ; i8253 channel 0, binary rate generator, 1.5 MHz / 15000.
+            ; i8253 channel 0, binary rate generator at the export rate.
             mvi a, 0x34
             out PORT_TIMER
-            mvi a, 0x98
+            mvi a, <PIT_DIVISOR
             out TIMER_PORT_CH0
-            mvi a, 0x3a
+            mvi a, >PIT_DIVISOR
             out TIMER_PORT_CH0
             ret
 
@@ -78,7 +78,7 @@ run_task:
 ; The PIT is not wired to the 8080 interrupt input. Latch both bytes and
 ; detect its upward reload, independent of the display interrupt.
 wait_tick:
-            mvi b, 0x3b
+            mvi b, PIT_HIGH_LIMIT
 poll_pit:
             xra a
             out PORT_TIMER

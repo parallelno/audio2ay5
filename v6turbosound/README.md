@@ -18,8 +18,9 @@ The Makefile prefers `.venv\Scripts\python.exe`, then `python` on PATH.
 To launch an existing disk without rebuilding, use
 `& $env:DEVECTOR -path (Resolve-Path .\v6turbosound\build\turbo.fdd).Path`.
 
-Use floppy autoboot and one 256 KiB RAM disk on port 11h. Boot loads the
-scene, not music. At `SELECT TRACK 0-9`, press a digit. Switching songs
+Use floppy autoboot and RAM disks on ports 11h and 10h. The second disk
+is used only if the packed song needs more than four banks. Boot loads the
+scene, not music. At `50 HZ SELECT TRACK`, press a digit. Switching songs
 mutes both chips and shows `LOADING MUSIC` until the entire song is in
 RAM. Playback, looping and restarting that song need no floppy access.
 Reinsert the disk before selecting another song. A red halt signals a
@@ -57,19 +58,23 @@ existing exports and runs the batch converter for missing ones. To refresh
 changed audio, run `convert_turbo.bat` on it. Direct `.ts` and `.m3u` paths
 also work. Each M3U joins its parts into one song.
 
-Select 1–17 songs, each at most 225.28 seconds, with at most 761,856 bytes
-of allocated music on disk. See `build\tracks.csv` for per-track sizes.
+Select 1–17 songs. The duration limit depends on compression, not a fixed
+frame count. Only songs that exceed the packed RAM layout are shortened.
+If a song cannot fit the remaining floppy space, the builder reports it,
+skips it and considers later entries. Source audio and exports are unchanged.
+See `build\tracks.csv` for original and retained frames, ZX0 size, RAM usage
+and disk allocation.
 
 All builds replace the same disk. Omit `--collection` from both commands
 to use the two tracked songs. `--sampler` uses ten 11-second excerpts.
 Alternatively, pass 1–17 audio2ay5 `.ts` or `.m3u` paths to the builder
 in playlist order. Only the exporter's fixed-volume dual-AY subset is
-supported. Oversized playlists fail rather than spilling onto another disk.
+supported.
 
 The tests need `msgpack`, `Pillow` and sibling `v6emul` at `39a589e` or
 newer with `res\boot\boots.bin`. They boot A alone, switch songs by keyboard
-and check both AYs. They compare every decoded block with the source at
-the first playing frame, check floppy read counts and eject A to test
+and check both AYs. They compare the packed RAM banks with the floppy files,
+verify register readbacks and PIT timing, check floppy read counts and eject A to test
 looping and restarting. Without `--video`, every song plays through its end.
 Video mode captures ten playing seconds per song, skipping loading pauses,
 to `build\turbo.mp4` using FFmpeg
@@ -78,19 +83,16 @@ readback at 50 Hz, not from source recordings or the host sound device.
 
 ## Packed player
 
-Every 256 frames form 22 register pages (R0–R10 on each chip). Each
-5,632-byte block is independently compressed with Salvador `-classic`.
-The final block is zero-padded before compression; the player stops at
-the exact frame count. Packed blocks share sectors. The builder verifies
-their physical layout, so don't rearrange files on the floppy.
+The [packer](../v6turbosound100hz/packed.py), [loader](../v6turbosound100hz/loader.asm)
+and [player](../v6turbosound100hz/player.asm) are shared with the 100 Hz
+version. Each of the 22 register streams (R0–R10 per chip) is compressed
+independently with classic ZX0 and must fit one 32 KiB window. The entire
+song stays packed across up to eight windows. v6gel's Gigachad16 tasks
+decode 16 values at a time into 22 circular 256-byte pages in main RAM.
+The raw files in `build` are for host-side comparison only.
 
-[loader.asm](loader.asm) reads the selected song one block at a time into
-main RAM at 5000h. v6gel's `dzx0` expands each block at 6400h before it
-is copied into the RAM disk. Four banks hold 11 blocks each, limiting a
-song to 11,264 frames (225.28 seconds). Only after the last copy does
-playback start. [player.asm](player.asm) uses stack mapping and the high
-address byte to select a register page and the low byte to select the
-frame. No transposition or decompression runs in the interrupt.
-[main.asm](main.asm) scans keys, reads back the six volumes and animates
-the meters and wave. This has been tested in emulation, not on physical
-floppy hardware.
+The 50 Hz build uses the original TS frames without resampling. PIT channel
+0 divides 1.5 MHz by 30,000 for one update every 20 ms. [main.asm](main.asm)
+scans keys during the display interrupt and updates all six meters and the
+wave each music tick. The builder verifies sector placement; don't rearrange
+files on the floppy.

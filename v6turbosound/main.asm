@@ -32,33 +32,37 @@ wait_selection:
             lda requested
             ora a
             jz wait_selection
+switch_track:
             di
             call load_selection
-            jmp wait_selection
+            ei
+play:
+            call wait_tick
+            call ts_tick
+            call animate
+            lda requested
+            ora a
+            jz play
+            jmp switch_track
 
 music_irq:
             call keyboard_tick
             ; Port 3 also sets scroll. Restore it before the first visible line.
             mvi a, 255
             out 3
-            lda requested
-            ora a
-            rnz
-            lda ts_track
-            ora a
-            rz
-            call ts_tick
-            call draw_label
-            lxi h, registers
-            mvi a, 0xfe
-            call read_chip
-            mvi a, 0xff
-            call read_chip
-            call show_track
-            lxi d, registers + 8
+            ret
+
+animate:
+            lhld registers
+            lxi d, 8
+            dad d
+            xchg
             mvi h, 0x83
             call deck
-            lxi d, registers + 19
+            lhld registers
+            lxi d, 19
+            dad d
+            xchg
             mvi h, 0x92
             call deck
             call ribbon
@@ -264,5 +268,5 @@ disk_error:
 
 colors:     .byte 0x40,0x81,0xca,0x99,0x8b,0x1c,0x25,0xff
             .byte 0xff,0xff,0xff,0xf8,0xef,0x37,0x07,0xff
-registers:  .storage 22
+registers:  .word 0
 draw_count: .byte 0

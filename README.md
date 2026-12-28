@@ -13,7 +13,8 @@ For the [100 Hz player](v6turbosound100hz/README.md), edit
 `make run100hz`. It reconverts the original audio and keeps per-register
 ZX0 streams compressed in the RAM disks.
 
-For the original 50 Hz player:
+The 50 Hz player uses the same compressed RAM playback with the original
+50 Hz TurboSound exports.
 
 Edit [fdd_tracks.txt](fdd_tracks.txt) to select songs in playback order.
 From the repository root, `make` builds `v6turbosound\build\turbo.fdd`
