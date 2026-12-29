@@ -1,6 +1,6 @@
 # TurboSound sunset for Vector-06C
 
-**Boot `turbo.fdd` from `build\50hz`, `build\100hz` or `build\200hz` in drive A.** Leave B, C and D empty.
+**Boot `turbo.fdd` from the chosen build folder in drive A.** Leave B, C and D empty.
 The ROM alone is not playable. The disk contains the program, graphics,
 and complete ZX0 music files. Only the selected song loops.
 
@@ -15,7 +15,16 @@ make run HZ=50      # Build and launch in Devector
 make HZ=100         # Build a separate 100 Hz floppy
 make run HZ=100
 make run HZ=200     # 5 ms register updates; may fit fewer or shorter songs
+make run HZ=250 STATIC=1
+make run HZ=400 STATIC=1
 ```
+
+`STATIC=1` removes the meter and waveform updates but keeps the scene,
+track selection, titles and keyboard. Static outputs go to e.g.
+`build\400hz-static`, separately from animated builds such as `build\200hz`.
+Static mode is optional up to 200 Hz and required at 250 and 400 Hz.
+These faster rates are experimental: shorter tracks fit in RAM, and
+decoding time depends on the music. Verify your playlist with `test_disk.py`.
 
 The Makefile prefers `.venv\Scripts\python.exe`, then `python` on PATH.
 To launch an existing disk without rebuilding, use
@@ -31,7 +40,7 @@ Boot loads the scene, not music. At `SELECT TRACK`, press a digit. Switching son
 mutes both chips and shows `LOADING MUSIC` until the entire song is in
 RAM. Playback, looping and restarting that song need no floppy access.
 Reinsert the disk before selecting another song. A red halt signals a
-disk read error.
+disk read error or a high-rate decoder underrun.
 
 | Key | Action |
 |---|---|
@@ -57,6 +66,7 @@ python v6turbosound\test_disk.py --collection --video
 python v6turbosound\build.py --collection --hz 100
 python v6turbosound\test_disk.py --collection --hz 100
 python v6turbosound\test_disk.py --collection --hz 200 --video
+python v6turbosound\test_disk.py --hz 400 --static
 ```
 
 `make`, `make run` and `--collection` use [fdd_tracks.txt](../fdd_tracks.txt).
@@ -82,7 +92,7 @@ and disk allocation.
 
 Each build replaces only the selected rate's disk. At 50 Hz, omit `--collection`
 from both commands to use the two tracked songs. `--sampler` uses ten
-11-second excerpts at 50 Hz. At 100 and 200 Hz the default is the shared playlist.
+11-second excerpts at 50 Hz. At higher rates the default is the shared playlist.
 Alternatively, pass 1–17 paths to the builder and test
 in playlist order. Only the exporter's fixed-volume dual-AY subset is
 supported.
@@ -101,14 +111,16 @@ decoded register pages at the selected rate, not from source recordings.
 ## Packed player
 
 The [packer](packed.py), [loader](loader.asm) and [player](player.asm)
-serve both rates. Each of the 22 register streams (R0–R10 per chip) is compressed
+serve all rates. Each of the 22 register streams (R0–R10 per chip) is compressed
 independently with classic ZX0 and must fit one 32 KiB window. The entire
 song stays packed across up to eight windows. v6gel's Gigachad16 tasks
 decode 16 values at a time into 22 circular 256-byte pages in main RAM.
 The raw files in `build` are for host-side comparison only.
 
-PIT channel 0 divides 1.5 MHz by 30,000, 15,000 or 7,500 for 50, 100 or
-200 Hz. [main.asm](main.asm) scans keys during the display interrupt.
+PIT channel 0 divides 1.5 MHz by the selected update rate. Above 200 Hz
+the player primes six 16-frame batches, then queues another 22 tasks
+every 16 ticks. It polls the PIT between tasks and defers work near
+the next update. [main.asm](main.asm) scans keys during the display interrupt.
 Meters use the decoded volumes and redraw only changed segments. A graphics
 pass has six meter updates and eight four-column wave updates. Each music
 tick runs at most 14 slices at 50 Hz or four at higher rates, yielding

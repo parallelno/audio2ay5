@@ -12,7 +12,7 @@ import numpy as np
 AY_CLOCK = 1_750_000
 PIT_CLOCK = 1_500_000
 RATE = 50_000
-SYNTH_RATES = (50, 100, 200)
+SYNTH_RATES = (50, 100, 200, 250, 400)
 PROFILES = {"dac": RATE, "stream": 10_000, "synth": 50}
 LEVEL = np.array([0, 137, 205, 291, 423, 618, 847, 1369, 1691, 2647,
                   3527, 4499, 5704, 6873, 8482, 10000])

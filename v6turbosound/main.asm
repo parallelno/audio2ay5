@@ -1,4 +1,4 @@
-.global main, draw_count, animate, ts_tick, wait_tick
+.global main, ts_tick, wait_tick
 .include "common/v6_consts.asm"
 .include "common/v6_macros.asm"
 .include "controls/v6_controls_consts.asm"
@@ -39,7 +39,9 @@ switch_track:
 play:
             call wait_tick
             call ts_tick
-            call animate
+            .if ANIMATE == 1
+            call animate_scene
+            .endif
             lda requested
             ora a
             jz play
@@ -52,7 +54,9 @@ music_irq:
             out 3
             ret
 
-animate:
+            .if ANIMATE == 1
+.global draw_count, animate_scene
+animate_scene:
             mvi b, DRAW_SLICES
 draw_slice:
             ; One PIT high-byte unit is 512 CPU clocks. Leave time for
@@ -85,6 +89,7 @@ save_draw:
             dcr b
             jnz draw_slice
             ret
+            .endif
 
 ; Detect new presses independently so overlapping keys don't retrigger.
 keyboard_tick:
@@ -194,6 +199,7 @@ draw_key:
             jnz next_key
             ret
 
+            .if ANIMATE == 1
 ; Four columns per slice. The phase stays fixed until all 32 are drawn.
 ribbon:
             sui 6
@@ -312,6 +318,11 @@ segment:
             jnz segment
             ret
 
+heights:    .byte 0,0,0,0,0,0
+draw_index: .byte 0
+draw_count: .byte 0
+            .endif
+
 disk_error:
             di
             mvi a, PORT0_OUT_OUT
@@ -324,6 +335,3 @@ disk_error:
 
 colors:     .byte 0x40,0x81,0xca,0x99,0x8b,0x1c,0x25,0xff
             .byte 0xff,0xff,0xff,0xf8,0xef,0x37,0x07,0xff
-heights:    .byte 0,0,0,0,0,0
-draw_index: .byte 0
-draw_count: .byte 0

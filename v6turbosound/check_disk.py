@@ -131,7 +131,9 @@ def check(sock, stream, output, hz, video=None):
             assert not request(24, driveIdx=0)["mounted"]
         loaded = reads()
         start = value("ticks", 2)
-        phase = value("draw_count")
+        phase = value("draw_count") if "draw_count" in symbols else None
+        if phase is None:
+            screen = memory(0x8000, 32768)
         elapsed = seen = 0
         limit = 10*hz if video else length+32
         period = 3000000//hz
@@ -140,7 +142,7 @@ def check(sock, stream, output, hz, video=None):
             count = (current-seen) & 65535
             assert count < 128, (seen, current, state)
             # The player reads one column of the 22 GC pages per tick.
-            # The decoder runs at most two 16-byte batches ahead.
+            # At most 96 future frames share each 256-byte page with this history.
             pages = memory(0x6000, FRAME*256)
             for tick in range(seen, min(seen+count, limit)):
                 actual = pages[tick % 256::256]
@@ -151,7 +153,7 @@ def check(sock, stream, output, hz, video=None):
                     audio.extend(actual)
                 snapshot = i == 0 and tick == 2*hz
                 if snapshot or (video and tick % (hz//50) == 0):
-                    if snapshot:
+                    if snapshot and phase is not None:
                         assert value("draw_count") != phase, "animation stalled"
                     raw = request(-3)
                     img = Image.frombytes("RGBA", (raw["width"], raw["height"]), raw["pixels"])
@@ -166,6 +168,8 @@ def check(sock, stream, output, hz, video=None):
             if seen < limit:
                 state = run(1 if video else 12)
                 elapsed += state["cc"]
+        if phase is None:
+            assert memory(0x8000, 32768) == screen, "static screen changed during playback"
         check_ay_writes(request, symbols["ts_tick"], song)
         assert reads() == loaded
         print(f"  {seen} ticks, {(seen-start)*3000000/elapsed:.3f} Hz")

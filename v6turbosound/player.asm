@@ -5,6 +5,7 @@ GC_TASKS = 22
 GC_STACK_SIZE = 18
 GC_BUFFER_SIZE = 256
 GC_PAGE = 0x60
+GC_LOOKAHEAD = 6
 .include "sound/v6_gc_runtime_data.asm"
 .include "gc.asm"
 
@@ -26,8 +27,15 @@ start_player:
             sta v6_gc_buffer_ptr0 + 1
             call v6_gc_tasks_init
             call v6_gc_scheduler_init
-            ; Prime one 16-frame batch before starting the clock.
+            .if HZ > 200
+            ; Six batches of lookahead leave room for uneven ZX0 task costs.
+            xra a
+            sta pending_tasks
+            mvi b, GC_TASKS * GC_LOOKAHEAD
+            .endif
+            .if HZ <= 200
             mvi b, GC_TASKS
+            .endif
 prime:
             push b
             call run_task
@@ -86,9 +94,36 @@ poll_pit:
             in TIMER_PORT_CH0
             cmp b
             mov b, a
+            .if HZ > 200
+            jz poll_pit
+            rnc
+            ; Each count here is 512 CPU clocks. Normally reserve seven;
+            ; allow four when two or more batches are outstanding.
+            cpi 4
+            jc poll_pit
+            lda pending_tasks
+            ora a
+            jz poll_pit
+            cpi GC_TASKS * 2
+            jnc decode_next
+            mov a, b
+            cpi 7
+            jc poll_pit
+            lda pending_tasks
+decode_next:
+            dcr a
+            sta pending_tasks
+            push b
+            call run_task
+            pop b
+            jmp poll_pit
+pending_tasks: .byte 0
+            .endif
+            .if HZ <= 200
             jc poll_pit
             jz poll_pit
             ret
+            .endif
 
 ts_tick:
             lhld ticks
@@ -108,6 +143,27 @@ ts_tick:
             .endloop
             inx h
             shld ticks
+            .if HZ > 200
+            mov a, l
+            ani 15
+            rnz
+            lxi h, pending_tasks
+            mov a, m
+            ; One batch must be ready for the next 16 ticks.
+            cpi GC_TASKS * (GC_LOOKAHEAD - 2) + 1
+            jnc underrun
+            adi GC_TASKS
+            mov m, a
+            ret
+underrun:
+            di
+            mvi a, 0xfe
+            call silence
+            mvi a, 0xff
+            call silence
+            jmp disk_error
+            .endif
+            .if HZ <= 200
             ; One task per tick plus six extras every 16 ticks.
             call run_task
             lda ticks
@@ -115,3 +171,4 @@ ts_tick:
             cpi 6
             jc run_task
             ret
+            .endif

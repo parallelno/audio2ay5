@@ -108,6 +108,7 @@ def decode(path):
 def arguments(description, *, testing=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--hz", type=int, choices=SYNTH_RATES, default=50)
+    parser.add_argument("--static", action="store_true", help="disable meter and wave animation")
     if testing:
         parser.add_argument("--video", action="store_true", help="record ten seconds per track")
     mode = parser.add_mutually_exclusive_group()
@@ -115,6 +116,8 @@ def arguments(description, *, testing=False):
     mode.add_argument("--collection", action="store_true", help="use fdd_tracks.txt")
     parser.add_argument("tracks", nargs="*", type=Path)
     args = parser.parse_args()
+    if args.hz > 200 and not args.static:
+        parser.error("rates above 200 Hz require --static")
     if (args.sampler or args.collection) and args.tracks:
         parser.error("--sampler and --collection use their own playlists")
     if args.sampler:
@@ -127,9 +130,10 @@ def arguments(description, *, testing=False):
         parser.error(f"Select 1 to {MAX_TRACKS} tracks")
     if args.hz != 50 and any(path.suffix.lower() in EXPORTS for path in paths):
         parser.error(f"{args.hz} Hz requires original audio; TS/M3U exports and --sampler are 50 Hz only")
-    return args, paths, BUILD / f"{args.hz}hz"
+    suffix = "-static" if args.static else ""
+    return args, paths, BUILD / f"{args.hz}hz{suffix}"
 
 
 if __name__ == "__main__":
     args, paths, output = arguments(__doc__)
-    build_disk(read_tracks(paths, args.hz, args.sampler), output, args.hz)
+    build_disk(read_tracks(paths, args.hz, args.sampler), output, args.hz, static=args.static)

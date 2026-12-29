@@ -114,7 +114,7 @@ class AudioTests(unittest.TestCase):
 
     def test_high_rate_synth(self):
         t = np.arange(RATE // 5) / RATE
-        for hz in (100, 200):
+        for hz in (100, 200, 250, 400):
             with self.subTest(hz=hz):
                 pulse = (np.arange(len(t))//(RATE//hz)) % 2
                 audio = np.sin(2*np.pi*440*t) * np.where(pulse, 0.2, 0)

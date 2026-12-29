@@ -230,7 +230,7 @@ def resources(tracks, zx0, folder, output, hz):
     return files
 
 
-def build_disk(tracks, output, hz):
+def build_disk(tracks, output, hz, *, static=False):
     start = perf_counter()
     asm = tool("V6ASM", r"v6asm\target\release\v6asm.exe")
     fdd = tool("V6FDD", r"v6asm\target\release\v6fdd.exe")
@@ -252,6 +252,7 @@ def build_disk(tracks, output, hz):
     run(asm, GEL / "v6.asm", *flags,
         *(f"-DV6_{k}={v}" for k, v in features.items()), "-o", output / "v6.o")
     run(asm, HERE / "main.asm", *flags, "-I", output, "-I", HERE, f"-DHZ={hz}",
+        f"-DANIMATE={int(not static)}",
         "-o", output / "main.o")
     rom = output / "turbo.rom"
     run(clang, "-target", "i8080-unknown-v6clang", "-nostdlib", output / "main.o",
