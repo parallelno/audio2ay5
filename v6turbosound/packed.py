@@ -208,8 +208,11 @@ def resources(tracks, zx0, folder, output, hz):
     keys = min(count, 10)
     scene.write_bytes(screen(keys))
     divisor = 1500000//hz
+    # At high rates, cap graphics work even when the PIT has ample time.
+    slices = 14 if hz == 50 else 4
     lines = [f"TRACK_COUNT = {count}", f"KEY_COUNT = {keys}",
-             f"PIT_DIVISOR = {divisor}", f"PIT_HIGH_LIMIT = {divisor//256+1}", *tables,
+             f"PIT_DIVISOR = {divisor}", f"PIT_HIGH_LIMIT = {divisor//256+1}",
+             f"DRAW_SLICES = {slices}", *tables,
              "track_starts: .word " + ",".join(f"track_{i}" for i in range(count)),
              'scene_name: .text "SCENE   BIN"', "resources:",
              "    FDD_LOAD_PARAMS(scene_name, RAM_DISK_OFF_CMD, 0x8000, 32768)"]

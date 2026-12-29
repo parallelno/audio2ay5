@@ -1,4 +1,4 @@
-"""Check every chip readback, packed RAM contents and PIT cadence."""
+"""Check AY writes, every decoded frame, packed RAM contents and PIT cadence."""
 import csv
 from pathlib import Path
 import re
@@ -14,6 +14,44 @@ from PIL import Image
 
 from v6turbosound.packed import FRAME, HOME, tool
 from chips import RATE, render
+
+
+def check_ay_writes(request, tick_entry, song):
+    # Trace a short sample on the host instead of reading both chips on the 8080.
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "ay.txt"
+        request(51, data=True)
+        try:
+            request(89, path=str(path))
+            for _ in range(4):
+                request(9)
+        finally:
+            request(90)
+            request(51, data=False)
+        lines = path.read_text().splitlines()
+    checked = 0
+    writes = []
+    tick = None
+    # HL holds the frame index immediately after LHLD ticks.
+    marker = f"{tick_entry+3:06X}  "
+    for i, line in enumerate(lines[:-1]):
+        if lines[i+1].startswith("000038 "):
+            continue  # Interrupt accepted before this instruction executed.
+        if line.startswith(marker):
+            if tick is not None:
+                offset = tick % (len(song)//FRAME) * FRAME
+                expected = []
+                for chip in (1, 0):
+                    expected.append((0x15, 0xfe+chip))
+                    for reg in reversed(range(11)):
+                        expected.extend([(0x15, reg), (0x14, song[offset+chip*11+reg])])
+                assert writes == expected, (tick, writes, expected)
+                checked += 1
+            tick = int(line.split("HL=")[1][:4], 16)
+            writes = []
+        elif line[8:13] in ("D3 14", "D3 15"):
+            writes.append((int(line[11:13], 16), int(line.split("A=")[1][:2], 16)))
+    assert checked, "no complete TurboSound writes in emulator trace"
 
 
 def check(sock, stream, output, hz, video=None):
@@ -93,17 +131,19 @@ def check(sock, stream, output, hz, video=None):
             assert not request(24, driveIdx=0)["mounted"]
         loaded = reads()
         start = value("ticks", 2)
+        phase = value("draw_count")
         elapsed = seen = 0
         limit = 10*hz if video else length+32
         period = 3000000//hz
         while seen < limit:
             current = value("ticks", 2)
             count = (current-seen) & 65535
-            assert count < 32, (seen, current, state)
-            ring = memory(0x7600, 1024)
+            assert count < 128, (seen, current, state)
+            # The player reads one column of the 22 GC pages per tick.
+            # The decoder runs at most two 16-byte batches ahead.
+            pages = memory(0x6000, FRAME*256)
             for tick in range(seen, min(seen+count, limit)):
-                pos = (tick % 32)*32
-                actual = ring[pos:pos+FRAME]
+                actual = pages[tick % 256::256]
                 offset = tick % length * FRAME
                 expected = song[offset:offset+FRAME]
                 assert actual == expected, (i, tick, actual.hex(), expected.hex())
@@ -111,6 +151,8 @@ def check(sock, stream, output, hz, video=None):
                     audio.extend(actual)
                 snapshot = i == 0 and tick == 2*hz
                 if snapshot or (video and tick % (hz//50) == 0):
+                    if snapshot:
+                        assert value("draw_count") != phase, "animation stalled"
                     raw = request(-3)
                     img = Image.frombytes("RGBA", (raw["width"], raw["height"]), raw["pixels"])
                     img = img.resize((256, 256), Image.Resampling.NEAREST)
@@ -124,12 +166,13 @@ def check(sock, stream, output, hz, video=None):
             if seen < limit:
                 state = run(1 if video else 12)
                 elapsed += state["cc"]
+        check_ay_writes(request, symbols["ts_tick"], song)
         assert reads() == loaded
         print(f"  {seen} ticks, {(seen-start)*3000000/elapsed:.3f} Hz")
     request(47, scancode=48+i%10, action=1)
     run(12)
     request(47, scancode=48+i%10, action=0)
-    assert 5 <= value("ticks", 2) <= 24 and reads() == loaded, "RAM restart failed"
+    assert 5 <= value("ticks", 2) <= 12*hz//50+2 and reads() == loaded, "RAM restart failed"
     return audio
 
 

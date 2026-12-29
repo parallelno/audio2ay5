@@ -27,7 +27,7 @@ Small hardware gain errors can dominate the calculated quantization error.
 
 ## 50 Hz playback
 
-Every 20 ms (10 ms for the 100 Hz demo), analyze centered 4096- and
+Every 20 ms (10 ms at 100 Hz or 5 ms at 200 Hz in the demo), analyze centered 4096- and
 2048-sample Hann windows at 50 kHz. Both use an 8192-point FFT. A change
 in energy between the windows shifts the blend toward the shorter window
 for attacks and releases. Interpolated local peaks are ranked by midrange

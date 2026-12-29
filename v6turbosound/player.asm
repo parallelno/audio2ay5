@@ -106,23 +106,6 @@ ts_tick:
             .loop 11
                 GC_AY_UPDATE_REG()
             .endloop
-            ; Retain the last 32 AY readbacks for the display and IPC capture.
-            mov a, l
-            ani 31
-            mov l, a
-            mvi h, 0
-            .loop 5
-                dad h
-            .endloop
-            mvi a, 0x76
-            add h
-            mov h, a
-            shld registers
-            mvi a, 0xfe
-            call read_chip
-            mvi a, 0xff
-            call read_chip
-            lhld ticks
             inx h
             shld ticks
             ; One task per tick plus six extras every 16 ticks.

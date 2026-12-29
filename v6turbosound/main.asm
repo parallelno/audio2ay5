@@ -1,4 +1,4 @@
-.global main, registers, draw_count
+.global main, draw_count, animate, ts_tick, wait_tick
 .include "common/v6_consts.asm"
 .include "common/v6_macros.asm"
 .include "controls/v6_controls_consts.asm"
@@ -53,59 +53,54 @@ music_irq:
             ret
 
 animate:
-            .if HZ == 100
-            ; Spread the six meters and the wave over eight shorter ticks.
-            lda ticks
-            ani 7
+            mvi b, DRAW_SLICES
+draw_slice:
+            ; One PIT high-byte unit is 512 CPU clocks. Leave time for
+            ; the longest meter change, an interrupt and the next PIT poll.
+            xra a
+            out PORT_TIMER
+            in TIMER_PORT_CH0
+            in TIMER_PORT_CH0
+            cpi 14
+            rc
+            push b
+            lda draw_index
             cpi 6
-            jnc wave_tick
-            mov c, a
-            add a
-            add a
-            adi 0x83
-            mov b, a
-            mov a, c
-            cpi 3
-            jc first_meter
-            adi 8
-            inr b
-            inr b
-            inr b
-first_meter:
-            adi 8
-            mov e, a
-            mvi d, 0
-            lhld registers
-            dad d
-            xchg
-            mov h, b
-            jmp meter
-wave_tick:
-            rz
-            .endif
-            .if HZ == 50
-            lhld registers
-            lxi d, 8
-            dad d
-            xchg
-            mvi h, 0x83
-            call deck
-            lhld registers
-            lxi d, 19
-            dad d
-            xchg
-            mvi h, 0x92
-            call deck
-            .endif
+            jnc draw_wave
+            call meter
+            jmp advance_draw
+draw_wave:
             call ribbon
+advance_draw:
+            lda draw_index
+            inr a
+            cpi 14
+            jc save_draw
             lxi h, draw_count
             inr m
+            xra a
+save_draw:
+            sta draw_index
+            pop b
+            dcr b
+            jnz draw_slice
             ret
 
 ; Detect new presses independently so overlapping keys don't retrigger.
 keyboard_tick:
             mvi a, PORT0_OUT_IN
             out 0
+            ; With all rows active, FF means every key was released.
+            xra a
+            out 3
+            in 2
+            cpi 255
+            jnz scan_rows
+            lxi h, 0xffff
+            shld last_arrows
+            shld last_low
+            ret
+scan_rows:
             mvi a, KEY_CODE_ROW_0
             out 3
             in 2
@@ -199,32 +194,26 @@ draw_key:
             jnz next_key
             ret
 
-; Mirror both chips for the display and headless register capture.
-read_chip:
-            out 0x15
-            mvi b, 0
-read_channel:
-            mov a, b
-            out 0x15
-            in 0x14
-            mov m, a
-            inx h
-            inr b
-            mov a, b
-            cpi 11
-            jnz read_channel
-            ret
-
-; Erase the previous wave and plot a pair of points per screen column.
+; Four columns per slice. The phase stays fixed until all 32 are drawn.
 ribbon:
+            sui 6
+            add a
+            add a
+            mov b, a
+            add a
+            mov c, a
             lda draw_count
             ani 63
+            add c
             mov c, a
+            mov a, b
             mvi b, 0
             lxi h, wave
             dad b
             xchg
-            mvi h, 0x80
+            adi 0x80
+            mov h, a
+            mvi b, 4
 next_dot:
             ldax d
             mov l, a
@@ -252,42 +241,75 @@ next_dot:
             ori 7
             mov m, a
             inr h
-            mov a, h
-            cpi 0xa0
+            dcr b
             jnz next_dot
             ret
 
-            .if HZ == 50
-deck:
-            call meter
-            call meter
-            .endif
+; Read the last played volume from the corresponding GC circular page.
 meter:
-            ldax d
-            inx d
-            push d
-            mov b, a
-            mvi c, 3
-column:
-            mvi l, 32
+            mov e, a
             mvi d, 0
-            .loop 15
-                mov a, d
-                cmp b
-                sbb a
+            lxi h, heights
+            dad d
+            push h
+            lda ticks
+            dcr a
+            mov l, a
+            mov a, e
+            cpi 3
+            jc first_chip
+            adi 8
+first_chip:
+            adi GC_PAGE + 8
+            mov h, a
+            mov a, m
+            pop h
+            mov b, m
+            cmp b
+            rz
+            mov m, a
+            sub b
+            mvi d, 255
+            jnc rising
+            cma
+            inr a
+            mov b, m
+            mvi d, 0
+rising:
+            mov c, a
+            mov a, e
+            add a
+            add a
+            adi 0x83
+            cpi 0x8f
+            jc column_ready
+            adi 3
+column_ready:
+            mov h, a
+            mov a, b
+            add a
+            add b
+            add a
+            adi 32
+            mov l, a
+segment:
+            mov e, l
+            mov a, d
+            .loop 3
+                mov l, e
                 .loop 4
                     mov m, a
                     inr l
                 .endloop
-                inr l
-                inr l
-                inr d
+                inr h
             .endloop
-            inr h
+            dcr h
+            dcr h
+            dcr h
+            inr l
+            inr l
             dcr c
-            jnz column
-            inr h
-            pop d
+            jnz segment
             ret
 
 disk_error:
@@ -302,5 +324,6 @@ disk_error:
 
 colors:     .byte 0x40,0x81,0xca,0x99,0x8b,0x1c,0x25,0xff
             .byte 0xff,0xff,0xff,0xf8,0xef,0x37,0x07,0xff
-registers:  .word 0
+heights:    .byte 0,0,0,0,0,0
+draw_index: .byte 0
 draw_count: .byte 0

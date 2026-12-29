@@ -14,6 +14,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "source"))
 from audio2ay import decode as decode_audio
+from chips import SYNTH_RATES
 from encode import backend, synth
 from turbosound import unpack_pt3
 from v6turbosound.packed import FRAME, build_disk, cached
@@ -106,7 +107,7 @@ def decode(path):
 
 def arguments(description, *, testing=False):
     parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("--hz", type=int, choices=(50, 100), default=50)
+    parser.add_argument("--hz", type=int, choices=SYNTH_RATES, default=50)
     if testing:
         parser.add_argument("--video", action="store_true", help="record ten seconds per track")
     mode = parser.add_mutually_exclusive_group()
@@ -118,14 +119,14 @@ def arguments(description, *, testing=False):
         parser.error("--sampler and --collection use their own playlists")
     if args.sampler:
         paths = SAMPLER
-    elif args.collection or (args.hz == 100 and not args.tracks):
+    elif args.collection or (args.hz != 50 and not args.tracks):
         paths = collection(args.hz)
     else:
         paths = args.tracks or DEFAULT
     if not 1 <= len(paths) <= MAX_TRACKS:
         parser.error(f"Select 1 to {MAX_TRACKS} tracks")
     if args.hz != 50 and any(path.suffix.lower() in EXPORTS for path in paths):
-        parser.error("100 Hz requires original audio; TS/M3U exports and --sampler are 50 Hz only")
+        parser.error(f"{args.hz} Hz requires original audio; TS/M3U exports and --sampler are 50 Hz only")
     return args, paths, BUILD / f"{args.hz}hz"
 
 

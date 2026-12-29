@@ -1,6 +1,6 @@
 # TurboSound sunset for Vector-06C
 
-**Boot `build\50hz\turbo.fdd` or `build\100hz\turbo.fdd` in drive A.** Leave B, C and D empty.
+**Boot `turbo.fdd` from `build\50hz`, `build\100hz` or `build\200hz` in drive A.** Leave B, C and D empty.
 The ROM alone is not playable. The disk contains the program, graphics,
 and complete ZX0 music files. Only the selected song loops.
 
@@ -14,6 +14,7 @@ make                # Default: 50 Hz
 make run HZ=50      # Build and launch in Devector
 make HZ=100         # Build a separate 100 Hz floppy
 make run HZ=100
+make run HZ=200     # 5 ms register updates; may fit fewer or shorter songs
 ```
 
 The Makefile prefers `.venv\Scripts\python.exe`, then `python` on PATH.
@@ -55,6 +56,7 @@ python v6turbosound\test_disk.py --collection
 python v6turbosound\test_disk.py --collection --video
 python v6turbosound\build.py --collection --hz 100
 python v6turbosound\test_disk.py --collection --hz 100
+python v6turbosound\test_disk.py --collection --hz 200 --video
 ```
 
 `make`, `make run` and `--collection` use [fdd_tracks.txt](../fdd_tracks.txt).
@@ -80,7 +82,7 @@ and disk allocation.
 
 Each build replaces only the selected rate's disk. At 50 Hz, omit `--collection`
 from both commands to use the two tracked songs. `--sampler` uses ten
-11-second excerpts at 50 Hz. At 100 Hz the default is the shared playlist.
+11-second excerpts at 50 Hz. At 100 and 200 Hz the default is the shared playlist.
 Alternatively, pass 1–17 paths to the builder and test
 in playlist order. Only the exporter's fixed-volume dual-AY subset is
 supported.
@@ -88,12 +90,13 @@ supported.
 The tests need `msgpack`, `Pillow` and sibling `v6emul` at `39a589e` or
 newer with `res\boot\boots.bin`. They boot A alone, switch songs by keyboard
 and check both AYs. They compare the packed RAM banks with the floppy files,
-verify register readbacks and PIT timing, check floppy read counts and eject A to test
+compare every decoded frame, sample actual AY port writes via an instruction
+trace, verify PIT timing, check floppy read counts and eject A to test
 looping and restarting. Without `--video`, every song plays through its end.
 Video mode captures ten playing seconds per song, skipping loading pauses,
 to `turbo.mp4` beside the selected floppy using FFmpeg
-with libx264 and the project's `g++` bridge. Audio is rendered from chip
-readback at the selected rate, not from source recordings or the host sound device.
+with libx264 and the project's `g++` bridge. Audio is rendered from the player's
+decoded register pages at the selected rate, not from source recordings.
 
 ## Packed player
 
@@ -104,8 +107,10 @@ song stays packed across up to eight windows. v6gel's Gigachad16 tasks
 decode 16 values at a time into 22 circular 256-byte pages in main RAM.
 The raw files in `build` are for host-side comparison only.
 
-PIT channel 0 divides 1.5 MHz by 30,000 at 50 Hz or 15,000 at 100 Hz.
-[main.asm](main.asm) scans keys during the display interrupt. At 50 Hz all
-meters and the wave update each tick; at 100 Hz graphics work is spread
-over eight ticks. The builder verifies sector placement; don't rearrange
+PIT channel 0 divides 1.5 MHz by 30,000, 15,000 or 7,500 for 50, 100 or
+200 Hz. [main.asm](main.asm) scans keys during the display interrupt.
+Meters use the decoded volumes and redraw only changed segments. A graphics
+pass has six meter updates and eight four-column wave updates. Each music
+tick runs at most 14 slices at 50 Hz or four at higher rates, yielding
+early when the PIT count is low. The builder verifies sector placement; don't rearrange
 files on the floppy.

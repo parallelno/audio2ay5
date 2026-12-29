@@ -143,8 +143,6 @@ restart_song:
             sta ts_track
             call draw_label
             call show_track
-            xra a
-            sta draw_count
             call start_player
             xra a
             sta requested

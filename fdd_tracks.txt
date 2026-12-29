@@ -1,4 +1,3 @@
-samples\long_real2\DiscotekaA-Novogodnya.m4a
+samples\long_real2\Discoteka Avaria - Novogodnya.m4a
 samples\long_real2\Portal-Still Alive.m4a
 samples\long_real2\Beyond the Machine.mp3
-samples\long_real2\Robocop 3 NES.m4a

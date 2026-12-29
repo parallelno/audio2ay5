@@ -6,7 +6,7 @@ import warnings
 
 import numpy as np
 
-from chips import AY_CLOCK, LEVEL, PIT_CLOCK, RATE
+from chips import AY_CLOCK, LEVEL, PIT_CLOCK, RATE, SYNTH_RATES
 
 
 def backend(device: str) -> ModuleType:
@@ -161,8 +161,8 @@ def assign(voices: list[tuple[float, float]], last: np.ndarray, free: set[int]):
 
 
 def synth(audio: np.ndarray, mode: str, xp: ModuleType = np, *, hz: int = 50) -> np.ndarray:
-    if hz not in (50, 100):
-        raise ValueError("Synth requires 50 or 100 Hz")
+    if hz not in SYNTH_RATES:
+        raise ValueError(f"Unsupported synth rate: {hz} Hz")
     hop = RATE // hz
     padded = np.pad(audio, (2048-hop//2, 2048+hop))
     chips = 1 if mode == "ay" else 2

@@ -9,8 +9,8 @@ No model weights, GPU or stems needed.
 ## Vector-06C TurboSound demo
 
 Edit [fdd_tracks.txt](fdd_tracks.txt) to select original audio in playback order.
-Use `make` for 50 Hz or `make HZ=100` for 100 Hz. Each floppy has one rate,
-with separate outputs in `v6turbosound\build\50hz` and `v6turbosound\build\100hz`.
+Use `make` for 50 Hz, `make HZ=100` for 100 Hz or `make HZ=200` for 200 Hz.
+Each floppy has one rate, with separate outputs under `v6turbosound\build`.
 Both builds cache synthesis and per-register ZX0 compression. `make run`
 or `make run HZ=100` builds and launches the executable specified by `DEVECTOR`.
 For just the two

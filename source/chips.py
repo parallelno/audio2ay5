@@ -12,6 +12,7 @@ import numpy as np
 AY_CLOCK = 1_750_000
 PIT_CLOCK = 1_500_000
 RATE = 50_000
+SYNTH_RATES = (50, 100, 200)
 PROFILES = {"dac": RATE, "stream": 10_000, "synth": 50}
 LEVEL = np.array([0, 137, 205, 291, 423, 618, 847, 1369, 1691, 2647,
                   3527, 4499, 5704, 6873, 8482, 10000])
@@ -84,8 +85,8 @@ def load(path: Path, mode: str) -> tuple[int, list[np.ndarray]]:
 
 
 def render_synth(streams: list[np.ndarray], hz: int = 50) -> np.ndarray:
-    if hz not in (50, 100):
-        raise ValueError("Synth requires 50 or 100 Hz")
+    if hz not in SYNTH_RATES:
+        raise ValueError(f"Unsupported synth rate: {hz} Hz")
     source = Path(__file__).resolve()
     core = source.parents[1] / "tools" / "v6emul" / "libs" / "v6core"
     if not core.is_dir():
@@ -123,7 +124,7 @@ def render_synth(streams: list[np.ndarray], hz: int = 50) -> np.ndarray:
 
 
 def render(hz: int, streams: list[np.ndarray]) -> np.ndarray:
-    if hz in (50, 100):
+    if hz in SYNTH_RATES:
         mix = render_synth(streams, hz)
     else:
         mix = np.zeros(len(streams[0]))

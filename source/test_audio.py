@@ -112,17 +112,20 @@ class AudioTests(unittest.TestCase):
         np.testing.assert_array_equal(frames[[2, 6], 7], 63)
         np.testing.assert_array_equal(frames[[2, 6], 18], 63)
 
-    def test_100hz_synth(self):
+    def test_high_rate_synth(self):
         t = np.arange(RATE // 5) / RATE
-        audio = np.sin(2*np.pi*440*t) * np.where((np.arange(len(t))//500) % 2, 0.2, 0)
-        frames = synth(audio, "dual", hz=100)
-        self.assertEqual(frames.shape, (20, 22))
-        self.assertFalse(np.array_equal(frames[::2], frames[1::2]))
-        streams = [np.pad(chip.astype(np.uint8), ((0, 0), (0, 5)))
-                   for chip in np.split(frames, 2, axis=1)]
-        pcm = render(100, streams)
-        self.assertEqual(len(pcm), len(audio))
-        self.assertGreater(np.std(pcm), 0.01)
+        for hz in (100, 200):
+            with self.subTest(hz=hz):
+                pulse = (np.arange(len(t))//(RATE//hz)) % 2
+                audio = np.sin(2*np.pi*440*t) * np.where(pulse, 0.2, 0)
+                frames = synth(audio, "dual", hz=hz)
+                self.assertEqual(frames.shape, (hz//5, 22))
+                self.assertFalse(np.array_equal(frames[::2], frames[1::2]))
+                streams = [np.pad(chip.astype(np.uint8), ((0, 0), (0, 5)))
+                           for chip in np.split(frames, 2, axis=1)]
+                pcm = render(hz, streams)
+                self.assertEqual(len(pcm), len(audio))
+                self.assertGreater(np.std(pcm), 0.01)
 
     def test_short_tracks(self):
         tracks = sorted((V3 / "samples" / "short").glob("*"))
