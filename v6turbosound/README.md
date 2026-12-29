@@ -68,9 +68,12 @@ adjusts levels to follow frame energy and retains close pitches across
 frames. The model approximates magnitude, not oscillator phase. Listen
 for changed dynamics and distortion before choosing it over `classic`.
 
-`fit-pit` (50/100/200 Hz) can move up to two sustained full-level tones
-to PIT1 and PIT2 when this frees AY voices for additional notes. These
-timers have no volume control and may stay idle for most of a song.
+`fit-pit` (50/100/200 Hz) selects a bass note for PIT1 (40–330 Hz)
+and a second bass or melody for PIT2 (40–1200 Hz). It scores the pair
+together, including idle choices, then fits the six AY voices to the
+remaining spectrum. One AY voice can carry percussion. The timers favor
+held pitches and have no volume control: expect more prominent notes,
+possible distortion and shorter songs when the packed streams grow.
 PIT0 still clocks playback. Output folders append `-fit` or `-fit-pit`
 after the rate and optional `-static`, e.g. `build\200hz-fit-pit`.
 

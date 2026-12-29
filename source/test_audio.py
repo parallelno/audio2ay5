@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 
 from audio2ay import decode, output
-from chips import AY_CLOCK, MODES, PROFILES, RATE, load, render, render_synth, save
+from chips import AY_CLOCK, MODES, PIT_CLOCK, PROFILES, RATE, load, render, render_synth, save
 from encode import dac, synth
 from fit_synth import fit_synth
 from turbosound import export_ts, song_parts, unpack_pt3
@@ -39,12 +39,25 @@ class AudioTests(unittest.TestCase):
         t = np.arange(RATE // 2) / RATE
         audio = np.where(t < 0.25, np.sin(2*np.pi*220*t), 0)
         frames = fit_synth(audio, hz=100, pit=True)
-        np.testing.assert_array_equal(frames[:, :22], fit_synth(audio, hz=100))
-        np.testing.assert_array_equal(frames[:, 22:].copy().view("<u2"), 2)
-        np.testing.assert_array_equal(frames[5:20, 7], 62)
-        np.testing.assert_array_equal(frames[5:20, 18], 63)
+        np.testing.assert_array_equal(fit_synth(audio, hz=100)[5:20, 7], 62)
+        timers = frames[:, 22:].copy().view("<u2")
+        np.testing.assert_allclose(PIT_CLOCK/timers[5:20, 0], 220, atol=1)
+        np.testing.assert_array_equal(timers[:, 1], 2)
+        np.testing.assert_array_equal(timers[25:], 2)
+        np.testing.assert_array_equal(frames[5:20, [7, 18]], 63)
         np.testing.assert_array_equal(frames[25:, [7, 18]], 63)
         np.testing.assert_array_equal(frames[25:, [8, 9, 10, 19, 20, 21]], 0)
+
+    def test_fit_sustained_timer_duet(self):
+        t = np.arange(2*RATE) / RATE
+        audio = 0.3*(np.sin(2*np.pi*110*t) + np.sin(2*np.pi*440*t))
+        for hz in (50, 100, 200):
+            with self.subTest(hz=hz):
+                frames = fit_synth(audio, hz=hz, pit=True)
+                divisors = frames[10:-10, 22:].copy().view("<u2")
+                np.testing.assert_allclose(PIT_CLOCK/divisors[:, 0], 110, atol=1)
+                np.testing.assert_allclose(PIT_CLOCK/divisors[:, 1], 440, atol=2)
+                np.testing.assert_array_equal(frames[10:-10, [7, 18]], 63)
 
     def test_fit_timer_chord(self):
         t = np.arange(2*RATE) / RATE
@@ -56,7 +69,7 @@ class AudioTests(unittest.TestCase):
         divisors = frames[:, 22:].copy().view("<u2")
         both = divisors[(divisors != 2).all(axis=1)]
         self.assertGreater(len(both), 0)
-        np.testing.assert_allclose(np.sort(1500000/both[0]), chord[:2], rtol=0.02)
+        np.testing.assert_allclose(PIT_CLOCK/both[0], chord[:2], rtol=0.02)
 
     def test_timer_mix(self):
         ay = np.zeros((100, 16), np.uint8)
