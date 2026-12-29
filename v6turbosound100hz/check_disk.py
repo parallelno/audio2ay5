@@ -85,7 +85,7 @@ def check(sock, stream, output, hz, video=None):
             sectors = memory(descriptor+3*bank+2, 1)[0]
             if not sectors:
                 break
-            base = 0x58000 if bank < 4 else 0x18000
+            base = 0x18000 if bank < 4 else 0x58000
             resident.extend(memory(base + (bank % 4)*65536, sectors*1024))
         assert resident == (output / f"T{i:02}.ZX0").read_bytes()
         if i == len(tracks)-1:

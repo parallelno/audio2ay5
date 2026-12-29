@@ -11,7 +11,12 @@ python v6turbosound100hz\test_disk.py --video
 
 `make run100hz` builds and opens `build\turbo.fdd` in the TurboSound
 Devector executable specified by `DEVECTOR`. Use floppy autoboot on A,
-with RAM disks on ports 11h and 10h. The original `make` and `make run`
+with a Barkar RAM disk on port 10h. Only songs using more than four banks
+need a second disk on port 11h. Check the `RAM disks` column in
+`build\tracks.csv`. In Emu80, press Alt+F8, enable **Turbo Sound (2 AY)**
+and select one or two Barkar EDDs as needed.
+
+The original `make` and `make run`
 still build the [50 Hz demo](../v6turbosound/README.md). Use the same
 toolchain, plus FFmpeg to decode source audio. The new build uses the
 sibling v6gel Gigachad16 player and Salvador's classic ZX0 mode.
@@ -21,14 +26,23 @@ sibling v6gel Gigachad16 player and Salvador's classic ZX0 mode.
 Edit [fdd_tracks100hz.txt](../fdd_tracks100hz.txt). List original audio
 files, one path per line relative to the repository root. Blank lines and
 lines beginning with `#` are ignored. Do not supply 50 Hz TS exports.
-Each build analyses the audio at 10 ms intervals. For a one-off build:
+The builder analyses audio at 10 ms intervals. For a one-off build:
 
 ```powershell
 python v6turbosound100hz\build.py samples\long_real\02.m4a
 ```
 
+The builder uses CuPy for batched FFTs when CUDA is available, otherwise
+NumPy. Voice assignment runs on the CPU. Up to 22 Salvador processes pack
+the register streams in parallel. The build reports stage times and caches
+converted audio and ZX0 streams separately in `build\cache`. Reordering
+tracks reuses both stages. Changing the audio or converter invalidates the
+conversion; changing register data, Salvador or packing code invalidates
+compression. Remove `build\cache` to force a fresh build.
+
 The builder considers songs in order. If a song exceeds the RAM layout,
-it recompresses shorter prefixes to retain a playable beginning. If it
+it estimates a shorter prefix from the compressed bank sizes and verifies
+the fit by recompressing, narrowing the search to one frame. If it
 doesn't fit the remaining floppy space, it is skipped and later songs
 are still considered. The selector supports up to 17 songs. Check
 `build\tracks.csv` for IDs, original and retained frame counts, compressed

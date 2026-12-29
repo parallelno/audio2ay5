@@ -18,8 +18,12 @@ The Makefile prefers `.venv\Scripts\python.exe`, then `python` on PATH.
 To launch an existing disk without rebuilding, use
 `& $env:DEVECTOR -path (Resolve-Path .\v6turbosound\build\turbo.fdd).Path`.
 
-Use floppy autoboot and RAM disks on ports 11h and 10h. The second disk
-is used only if the packed song needs more than four banks. Boot loads the
+Use floppy autoboot and a Barkar RAM disk on port 10h. Only songs using
+more than four banks need a second disk on port 11h. Check the `RAM disks`
+column in `build\tracks.csv`. In Emu80, press Alt+F8, enable **Turbo Sound
+(2 AY)** and select one or two Barkar EDDs as needed.
+
+Boot loads the
 scene, not music. At `50 HZ SELECT TRACK`, press a digit. Switching songs
 mutes both chips and shows `LOADING MUSIC` until the entire song is in
 RAM. Playback, looping and restarting that song need no floppy access.
@@ -57,6 +61,11 @@ if no playlist exists, `results\turbo\long_real\00.ts`. The build reuses
 existing exports and runs the batch converter for missing ones. To refresh
 changed audio, run `convert_turbo.bat` on it. Direct `.ts` and `.m3u` paths
 also work. Each M3U joins its parts into one song.
+
+The shared packer compresses up to 22 registers in parallel and reuses
+ZX0 streams in `build\cache` when the register data, Salvador and packing
+code are unchanged. Removing that directory forces recompression, not
+reconversion of existing exports.
 
 Select 1–17 songs. The duration limit depends on compression, not a fixed
 frame count. Only songs that exceed the packed RAM layout are shortened.
