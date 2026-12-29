@@ -51,6 +51,29 @@ disk read error or a high-rate decoder underrun.
 The title line shows the valid digits. Unassigned keys do nothing.
 Holding a digit does not restart the song repeatedly.
 
+## Experimental synthesis
+
+`SYNTH=classic` is the default. The experimental modes require original
+audio, not TS/M3U exports or the sampler. For example:
+
+```powershell
+make run HZ=200 SYNTH=fit
+make run HZ=200 SYNTH=fit-pit
+python v6turbosound\test_disk.py --hz 200 --synth fit-pit
+```
+
+`fit` uses two FFT windows and fits a weighted spectrum of square-wave
+harmonics at legal AY periods and volume levels. It refines each voice,
+adjusts levels to follow frame energy and retains close pitches across
+frames. The model approximates magnitude, not oscillator phase. Listen
+for changed dynamics and distortion before choosing it over `classic`.
+
+`fit-pit` (50/100/200 Hz) can move up to two sustained full-level tones
+to PIT1 and PIT2 when this frees AY voices for additional notes. These
+timers have no volume control and may stay idle for most of a song.
+PIT0 still clocks playback. Output folders append `-fit` or `-fit-pit`
+after the rate and optional `-static`, e.g. `build\200hz-fit-pit`.
+
 ## Build and check
 
 From the repository root, with Python 3.11+, NumPy, sibling `v6gel`,
@@ -74,11 +97,11 @@ List one path per line relative to the repository root, in key order starting
 at 00. Blank lines and lines starting with `#` are ignored. For example,
 `samples\long_real\00.m4a` is decoded by FFmpeg and synthesized at the
 selected rate. Each disk uses one rate for all tracks. Only 50 Hz accepts
-`.ts` and `.m3u` exports, including a matching `results\turbo` export
+`.ts` and `.m3u` exports in classic mode, including a matching `results\turbo` export
 when the original audio is missing. Each M3U joins its parts into one song.
 
 The converter uses CuPy for FFTs when CUDA is available, otherwise NumPy.
-Up to 22 Salvador processes compress registers in parallel. `build\cache`
+Up to 22 Salvador processes (26 with `fit-pit`) compress registers in parallel. `build\cache`
 stores conversion and compression results separately for each rate. Changing
 audio or converter code invalidates conversion; changing registers, Salvador
 or packer code invalidates compression. Remove `build\cache` for a fresh build.
@@ -114,7 +137,8 @@ The [packer](packed.py), [loader](loader.asm) and [player](player.asm)
 serve all rates. Each of the 22 register streams (R0–R10 per chip) is compressed
 independently with classic ZX0 and must fit one 32 KiB window. The entire
 song stays packed across up to eight windows. v6gel's Gigachad16 tasks
-decode 16 values at a time into 22 circular 256-byte pages in main RAM.
+decode 16 values at a time into one circular 256-byte page per stream in main RAM.
+`fit-pit` adds four streams for the [timer divisors](../docs/format.md#experimental-floppy-frames).
 The raw files in `build` are for host-side comparison only.
 
 PIT channel 0 divides 1.5 MHz by the selected update rate. Above 200 Hz

@@ -79,6 +79,9 @@ label_column:
 ; Called with interrupts off. Do not start either AY until the complete
 ; selected song is resident, still compressed, in the RAM disks.
 load_selection:
+            .if PIT_VOICES == 1
+            call silence_timers
+            .endif
             mvi a, 0xfe
             call silence
             mvi a, 0xff

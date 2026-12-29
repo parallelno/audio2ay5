@@ -16,7 +16,8 @@ static void write_frame(Chip& ay, const uint8_t* frame) {
 }
 
 extern "C" EXPORT void render_synth(const uint8_t* first, const uint8_t* second,
-                                    const uint16_t* pit, size_t count, int samples_per_frame, float* pcm) {
+                                    const uint16_t* pit, int pit_channels, size_t count,
+                                    int samples_per_frame, float* pcm) {
 #if V6_TURBOSOUND
     TurboSound pair;
     AYWrapper mixer(pair);
@@ -27,9 +28,12 @@ extern "C" EXPORT void render_synth(const uint8_t* first, const uint8_t* second,
     dev::TimerI8253 timer;
     if (pit) {
         // Start with a settled ultrasonic idle carrier, not a startup transient.
-        timer.Write(3, 0x36);
-        timer.Write(0, 2);
-        timer.Write(0, 0);
+        for (int ch = 0; ch < pit_channels; ++ch) {
+            int counter = pit_channels == 2 ? ch + 1 : 0;
+            timer.Write(3, 0x36 | (counter << 6));
+            timer.Write(counter, 2);
+            timer.Write(counter, 0);
+        }
         for (int tick = 0; tick < 30; ++tick)
             timer.Clock(1);
     }
@@ -46,9 +50,11 @@ extern "C" EXPORT void render_synth(const uint8_t* first, const uint8_t* second,
         if (second)
             write_frame(b, second + 16 * frame);
 #endif
-        if (pit) {
-            timer.Write(0, pit[frame] & 255);
-            timer.Write(0, pit[frame] >> 8);
+        for (int ch = 0; ch < pit_channels; ++ch) {
+            int counter = pit_channels == 2 ? ch + 1 : 0;
+            auto period = pit[frame * pit_channels + ch];
+            timer.Write(counter, period & 255);
+            timer.Write(counter, period >> 8);
         }
         for (int sample = 0; sample < samples_per_frame; ++sample) {
             float sum = 0;

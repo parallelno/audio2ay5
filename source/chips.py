@@ -108,18 +108,19 @@ def render_synth(streams: list[np.ndarray], hz: int = 50) -> np.ndarray:
                            check=True)
             built.replace(library)
     run = ctypes.CDLL(str(library)).render_synth
-    run.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_size_t, ctypes.c_int, ctypes.c_void_p]
+    run.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int, ctypes.c_size_t, ctypes.c_int, ctypes.c_void_p]
     run.restype = None
     count = len(streams[0])
     if not 1 <= len(streams) <= 3 or any(
-            a.shape != ((count,) if i == 2 else (count, 16))
+            (a.shape not in ((count,), (count, 2)) if i == 2 else a.shape != (count, 16))
             or a.dtype != (np.uint16 if i == 2 else np.uint8)
             for i, a in enumerate(streams)):
         raise ValueError("invalid synth register buffers")
     buffers = [np.ascontiguousarray(a) for a in streams]
     pointers = [a.ctypes.data for a in buffers] + [None] * (3 - len(buffers))
     pcm = np.empty(count * (RATE // hz), dtype=np.float32)
-    run(*pointers, count, RATE // hz, pcm.ctypes.data)
+    pit_channels = 0 if len(streams) < 3 else streams[2].ndim
+    run(*pointers, pit_channels, count, RATE // hz, pcm.ctypes.data)
     return pcm.astype(float)
 
 

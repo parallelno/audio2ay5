@@ -11,6 +11,9 @@ No model weights, GPU or stems needed.
 Edit [fdd_tracks.txt](fdd_tracks.txt) to select original audio in playback order.
 Use `make` for 50 Hz, `make HZ=100` for 100 Hz or `make HZ=200` for 200 Hz.
 For 250 or 400 Hz use `make run HZ=400 STATIC=1` (no meter or wave updates).
+For original audio, try `make run HZ=200 SYNTH=fit` or `SYNTH=fit-pit`
+on the [experimental player](v6turbosound/README.md#experimental-synthesis).
+The default remains `SYNTH=classic`.
 Each floppy has one rate, with separate outputs under `v6turbosound\build`.
 Both builds cache synthesis and per-register ZX0 compression. `make run`
 or `make run HZ=100` builds and launches the executable specified by `DEVECTOR`.

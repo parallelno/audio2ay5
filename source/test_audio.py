@@ -10,6 +10,7 @@ import numpy as np
 from audio2ay import decode, output
 from chips import AY_CLOCK, MODES, PROFILES, RATE, load, render, render_synth, save
 from encode import dac, synth
+from fit_synth import fit_synth
 from turbosound import export_ts, song_parts, unpack_pt3
 
 V3 = Path(__file__).resolve().parents[2] / "audio2ay3"
@@ -34,6 +35,40 @@ def similarity(x, y):
 
 
 class AudioTests(unittest.TestCase):
+    def test_fit_tone_and_silence(self):
+        t = np.arange(RATE // 2) / RATE
+        audio = np.where(t < 0.25, np.sin(2*np.pi*220*t), 0)
+        frames = fit_synth(audio, hz=100, pit=True)
+        np.testing.assert_array_equal(frames[:, :22], fit_synth(audio, hz=100))
+        np.testing.assert_array_equal(frames[:, 22:].copy().view("<u2"), 2)
+        np.testing.assert_array_equal(frames[5:20, 7], 62)
+        np.testing.assert_array_equal(frames[5:20, 18], 63)
+        np.testing.assert_array_equal(frames[25:, [7, 18]], 63)
+        np.testing.assert_array_equal(frames[25:, [8, 9, 10, 19, 20, 21]], 0)
+
+    def test_fit_timer_chord(self):
+        t = np.arange(2*RATE) / RATE
+        chord = [220, 363, 449, 581, 623, 773, 988, 1080]
+        audio = sum((0.30 if i < 2 else 0.06)*np.sin(2*np.pi*f*t)
+                    for i, f in enumerate(chord))
+        audio[:-4000] *= 0.22
+        frames = fit_synth(audio, hz=200, pit=True)
+        divisors = frames[:, 22:].copy().view("<u2")
+        both = divisors[(divisors != 2).all(axis=1)]
+        self.assertGreater(len(both), 0)
+        np.testing.assert_allclose(np.sort(1500000/both[0]), chord[:2], rtol=0.02)
+
+    def test_timer_mix(self):
+        ay = np.zeros((100, 16), np.uint8)
+        timers = np.tile(np.array([3000, 6000], np.uint16), (100, 1))
+        for pit, expected in [(timers[:, 0], [500]), (timers, [250, 500])]:
+            pcm = render(100, [ay, ay, pit])
+            spectrum = np.abs(np.fft.rfft(pcm))
+            peaks = np.argsort(spectrum)[-len(expected):]
+            np.testing.assert_array_equal(np.sort(peaks), expected)
+        timers.fill(2)
+        np.testing.assert_array_equal(render(100, [ay, ay, timers]), 0)
+
     def test_long_turbo_sound(self):
         regs = np.zeros((5441, 16), np.uint8)
         regs[:, 0] = np.arange(len(regs)) % 256

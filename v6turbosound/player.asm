@@ -1,6 +1,6 @@
 ; Dual-AY front end for v6gel Gigachad16 (svofski, ZX0 by ivagor).
-; Keep task stacks and 22 circular pages below the banked 8000h window.
-GC_TASKS = 22
+; Optional timer periods occupy four more pages, ending at 79ffh.
+GC_TASKS = 22 + 4 * PIT_VOICES
 ; Reserve the interrupt's pushed PC below each saved GC context.
 GC_STACK_SIZE = 18
 GC_BUFFER_SIZE = 256
@@ -125,10 +125,25 @@ pending_tasks: .byte 0
             ret
             .endif
 
+            .if PIT_VOICES == 1
+silence_timers:
+            mvi a, 0x76
+            out PORT_TIMER
+            mvi a, 0xb6
+            out PORT_TIMER
+            mvi a, 2
+            out TIMER_PORT_CH1
+            out TIMER_PORT_CH2
+            xra a
+            out TIMER_PORT_CH1
+            out TIMER_PORT_CH2
+            ret
+            .endif
+
 ts_tick:
             lhld ticks
             mov c, l
-            mvi b, GC_PAGE + GC_TASKS - 1
+            mvi b, GC_PAGE + 21
             mvi a, 0xff
             out PORT_AY_REG
             mvi e, 10
@@ -141,6 +156,20 @@ ts_tick:
             .loop 11
                 GC_AY_UPDATE_REG()
             .endloop
+            .if PIT_VOICES == 1
+            mvi b, GC_PAGE + 22
+            ldax b
+            out TIMER_PORT_CH1
+            inr b
+            ldax b
+            out TIMER_PORT_CH1
+            inr b
+            ldax b
+            out TIMER_PORT_CH2
+            inr b
+            ldax b
+            out TIMER_PORT_CH2
+            .endif
             inx h
             shld ticks
             .if HZ > 200
@@ -164,11 +193,11 @@ underrun:
             jmp disk_error
             .endif
             .if HZ <= 200
-            ; One task per tick plus six extras every 16 ticks.
+            ; One task per tick, then enough extras to cover every stream.
             call run_task
             lda ticks
             ani 15
-            cpi 6
+            cpi GC_TASKS - 16
             jc run_task
             ret
             .endif

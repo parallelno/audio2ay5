@@ -51,6 +51,16 @@ models simultaneous register updates, not individual CPU OUT timing.
 Players using YM2149 levels, stereo separation, different chip clocks or
 different filtering may sound different. Use AY-3-8910, mono, 1.75 MHz.
 
+## Experimental floppy frames
+
+`fit` keeps the classic two chips' R0–R10 layout (22 bytes). `fit-pit`
+appends two little-endian 16-bit mode 3 divisors for PIT channels 1 and 2
+at offsets 22 and 24. Divide 1.5 MHz by the divisor for the tone frequency;
+2 is ultrasonic idle. PIT0 remains the tick source. The player writes the
+low byte first on ports 0Ah and 09h, respectively. Each byte position is
+compressed independently. This layout is internal to the floppy, not a
+change to YM, TS or the single-timer `dual-pit` format.
+
 ## Vector timing and storage
 
 At 3 MHz the 8080 has 300 clocks per 10 kHz sample and 60 per 50 kHz

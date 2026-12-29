@@ -1,0 +1,143 @@
+"""Experimental batched spectral fitting for the TurboSound floppy."""
+from itertools import islice
+
+import numpy as np
+
+from chips import AY_CLOCK, LEVEL, PIT_CLOCK, RATE, SYNTH_RATES
+from encode import ANALYSIS_BINS, BIN_HZ, PITCH_WEIGHT, assign, spectra
+
+
+def dictionary(xp):
+    """Magnitude model for each legal AY divider, including odd partials."""
+    periods = xp.arange(1, 4096, dtype=xp.float32)[:, None]
+    fundamental = AY_CLOCK / (16 * BIN_HZ * periods)
+    bins = xp.arange(ANALYSIS_BINS, dtype=xp.float32)
+    # Nearest odd harmonic, broadened to approximate the analysis window.
+    harmonic = 1 + 2 * xp.floor(bins / (2 * fundamental))
+    distance = bins - harmonic * fundamental
+    return xp.exp(-0.25 * distance**2) / harmonic
+
+
+def fit_batch(xp, atoms, spectra_block, target_level, pit):
+    """Greedy pursuit followed by a second pass that refits each voice."""
+    x = xp.asarray(spectra_block, dtype=xp.float32)
+    weight = xp.asarray(PITCH_WEIGHT, dtype=xp.float32)
+    local = (x > xp.roll(x, 1, axis=1)) & (x >= xp.roll(x, -1, axis=1))
+    local[:, :6] = False
+    local[:, -1] = False
+    floor = xp.maximum(0.002, xp.maximum(x.max(1)*0.035, 4*xp.median(x, axis=1)))
+    rank = xp.where(local & (x >= floor[:, None]), x*weight, 0)
+    rows = xp.arange(len(x))
+    r = rows[:, None]
+    peaks = xp.argsort(-rank, axis=1)[:, :20]
+    valid = rank[r, peaks] > 0
+    peaks = xp.clip(peaks, 1, ANALYSIS_BINS-2)
+    a, b, c = x[r, peaks-1], x[r, peaks], x[r, peaks+1]
+    centers = peaks + 0.5*(c-a)/xp.maximum(2*b-a-c, 1e-10)
+    periods = xp.rint(AY_CLOCK/(16*BIN_HZ*xp.maximum(centers, 1))).clip(1, 4095).astype(xp.int32)
+    duplicates = periods[:, :, None] == periods[:, None, :]
+    valid &= ~xp.tril(duplicates, k=-1).any(axis=2)
+    basis = atoms[periods-1] * weight
+    # With G = B B' and p = B target, the marginal decrease in weighted
+    # squared error from adding amplitude v at pitch j is 2v p[j] - v² G[j,j].
+    gram = basis @ basis.transpose(0, 2, 1)
+    norm = xp.diagonal(gram, axis1=1, axis2=2)
+    scale = xp.asarray(target_level, dtype=xp.float32) / xp.maximum(
+        xp.linalg.norm(b[:, :6]*valid[:, :6], axis=1), 1e-8)
+    projection = (basis @ (x*weight)[:, :, None])[:, :, 0] * scale[:, None]
+    levels = xp.asarray(LEVEL/10000, dtype=xp.float32)
+    selected = []
+    used = xp.zeros_like(valid)
+    # Refine the same six voices in either mode. Only then search the
+    # remaining error for extra voices that could occupy vacated AY slots.
+    for step in range(14 if pit else 12):
+        if 6 <= step < 12:
+            old, vol = selected.pop(0)
+            projection += gram[rows, old] * levels[vol, None]
+            used[rows, old] &= vol == 0
+        gain = 2*projection[:, :, None]*levels - norm[:, :, None]*levels**2
+        gain = xp.where((valid & ~used)[:, :, None], gain, 0)
+        best = gain.reshape(len(x), -1).argmax(1)
+        pitch, vol = best // 16, best % 16
+        used[rows, pitch] |= vol != 0
+        projection -= gram[rows, pitch] * levels[vol, None]
+        selected.append((pitch, vol))
+    pitches, volumes = (xp.stack(items, axis=1) for items in zip(*selected))
+    # Restore short-frame dynamics lost when a diffuse spectrum projects
+    # weakly onto the square-wave model. Don't boost the residual PIT slots.
+    amplitudes = levels[volumes[:, :6]]
+    correction = xp.asarray(target_level) / xp.maximum(xp.linalg.norm(amplitudes, axis=1), 1e-8)
+    adjusted = amplitudes * xp.minimum(correction, 2)[:, None]
+    volumes[:, :6] = xp.abs(adjusted[:, :, None] - levels).argmin(2)
+    result = xp.stack((periods[r, pitches], volumes), axis=2)
+    return result if xp is np else result.get()
+
+
+def fit_synth(audio, xp=np, *, hz, pit=False):
+    """Return 22 AY bytes and, optionally, two little-endian PIT divisors."""
+    if hz not in SYNTH_RATES or not len(audio):
+        raise ValueError("Expected nonempty audio and a supported synth rate")
+    hop = RATE // hz
+    padded = np.pad(audio, (2048-hop//2, 2048+hop))
+    rms = np.sqrt(np.mean(np.pad(audio, (0, -len(audio) % hop)).reshape(-1, hop)**2, axis=1))
+    gain = min(8.0, 1.25 / max(np.percentile(rms, 95), 1e-8))
+    frames = np.zeros((len(rms), 26 if pit else 22), np.uint8)
+    frames[:, [7, 18]] = 63
+    if pit:
+        frames[:, [22, 24]] = 2  # ultrasonic idle
+    atoms = dictionary(xp)
+    analysis = spectra(padded, hop, len(rms), xp)
+    last = np.zeros(6)
+    timers = np.zeros(2)
+    previous = []
+    for start in range(0, len(rms), 256):
+        block, attacks = map(np.stack, zip(*islice(analysis, 256)))
+        mid = np.median(attacks[:, 160:480], axis=1)
+        high = np.median(attacks[:, 480:], axis=1)
+        energy = rms[start:start+len(block)]
+        hiss = np.minimum(0.6*energy, 6*mid + 10*high)
+        fitted = fit_batch(xp, atoms, block, gain*np.sqrt(energy**2-hiss**2), pit)
+        for j, choices in enumerate(fitted):
+            frame = frames[start+j]
+            voices = sorted(((AY_CLOCK/(16*int(p)), int(v)) for p, v in choices[:6] if v),
+                            key=lambda voice: -voice[1])
+            free = set(range(6))
+            if hiss[j] > 0.008:
+                free.remove(5)
+                frame[17] = 12 if high[j] > mid[j] else 18 if high[j] > mid[j]*0.4 else 22
+                frame[18] = 31
+                frame[21] = np.abs(LEVEL-min(1, gain*hiss[j])*10000).argmin()
+                last[5] = 0
+            if pit:
+                # Only move full-scale tones to a fixed-amplitude timer if
+                # doing so frees an AY slot for a positive residual fit.
+                extra = voices[len(free):] + [(AY_CLOCK/(16*int(p)), int(v))
+                                              for p, v in choices[6:] if v >= 5]
+                voices = voices[:len(free)]
+                strong = [v for v in voices if v[1] == 15 and 60 <= v[0] <= 1200]
+                # Don't switch a timer on for a single transient.
+                candidates = [v for v in strong if any(abs(v[0]-f) < 0.03*f for f in previous)]
+                candidates = candidates[:min(2, len(extra))] if len(voices) == len(free) else []
+                previous = [v[0] for v in strong]
+                available = {0, 1}
+                for voice in candidates:
+                    voices.remove(voice)
+                voices.extend(extra[:len(candidates)])
+                for channel, freq, _ in assign(candidates, timers, available):
+                    timers[channel] = freq
+                    divider = round(PIT_CLOCK/freq)
+                    offset = 22+channel*2
+                    frame[offset:offset+2] = divider & 255, divider >> 8
+                for channel in available:
+                    timers[channel] = 0
+            for ch, freq, vol in assign(voices, last, free):
+                last[ch] = freq
+                chip, slot = divmod(ch, 3)
+                offset = 11*chip
+                period = round(AY_CLOCK/(16*freq))
+                frame[offset+2*slot:offset+2*slot+2] = period & 255, period >> 8
+                frame[offset+7] -= 1 << slot
+                frame[offset+8+slot] = vol
+            for ch in free:
+                last[ch] = 0
+    return frames

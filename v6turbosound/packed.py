@@ -75,24 +75,24 @@ def cached(output, stage, data, dependencies, produce):
     return values
 
 
-def compress(song, zx0, folder, pool):
+def compress(song, zx0, folder, pool, width):
     def register(reg):
         raw, packed = folder / f"reg{reg}", folder / f"reg{reg}.zx0"
-        raw.write_bytes(song[reg::FRAME])
+        raw.write_bytes(song[reg::width])
         subprocess.run([zx0, "-classic", "-w", "256", raw, packed], check=True,
                        stdout=subprocess.DEVNULL)
         data = packed.read_bytes()
         packed.unlink()
         return data
 
-    return list(pool.map(register, range(FRAME)))
+    return list(pool.map(register, range(width)))
 
 
 def layout(streams, capacity=BANK):
     # A GC task uses LDAX, so its whole stream must fit one mapped window.
     banks = []
-    locations = [None] * FRAME
-    for reg in sorted(range(FRAME), key=lambda i: -len(streams[i])):
+    locations = [None] * len(streams)
+    for reg in sorted(range(len(streams)), key=lambda i: -len(streams[i])):
         size = len(streams[reg])
         if size > capacity:
             return None
@@ -118,17 +118,17 @@ def required_window(streams):
     return high
 
 
-def fit(song, zx0, folder):
-    frames = len(song)//FRAME
+def fit(song, zx0, folder, width):
+    frames = len(song)//width
     if not frames:
         raise ValueError("Empty audio")
     low, high = 0, frames+1
     result = None
     probe = frames
-    with ThreadPoolExecutor(max_workers=min(FRAME, os.cpu_count() or 1)) as pool:
+    with ThreadPoolExecutor(max_workers=min(width, os.cpu_count() or 1)) as pool:
         while high-low > 1:
             start = perf_counter()
-            streams = compress(song[:probe*FRAME], zx0, folder, pool)
+            streams = compress(song[:probe*width], zx0, folder, pool, width)
             fits = layout(streams) is not None
             print(f"    {probe} frames: {'fits' if fits else 'over RAM limit'} "
                   f"({perf_counter()-start:.2f}s)", flush=True)
@@ -152,7 +152,7 @@ def mapping(bank):
     return (cmd, 0) if bank < 4 else (0, cmd)
 
 
-def resources(tracks, zx0, folder, output, hz):
+def resources(tracks, zx0, folder, output, hz, width):
     scene = output / "SCENE.BIN"
     files = [scene]
     report = []
@@ -164,16 +164,16 @@ def resources(tracks, zx0, folder, output, hz):
             print("Floppy or selector full; ignoring remaining entries.")
             break
         print(f"Packing {name}", flush=True)
-        count, *streams = cached(output.parent, f"ZX0-{hz}hz", song, dependencies,
-                                 lambda: fit(song, zx0, folder))
+        count, *streams = cached(output.parent, f"ZX0-{hz}hz-{width}", song, dependencies,
+                                 lambda: fit(song, zx0, folder, width))
         frames = int(count)
         sizes, locations = layout(streams)
         banks = [bytearray(size) for size in sizes]
         for (bank, addr), data in zip(locations, streams, strict=True):
             offset = addr - 0x8000
             banks[bank][offset:offset+len(data)] = data
-        if frames*FRAME < len(song):
-            print(f"RAM limit: cropped {name} from {len(song)/FRAME/hz:.2f}s to {frames/hz:.2f}s")
+        if frames*width < len(song):
+            print(f"RAM limit: cropped {name} from {len(song)/width/hz:.2f}s to {frames/hz:.2f}s")
         payload = bytearray()
         loads = []
         for bank, data in enumerate(banks):
@@ -193,9 +193,9 @@ def resources(tracks, zx0, folder, output, hz):
         packed = output / f"T{i:02}.ZX0"
         packed.write_bytes(payload)
         files.append(packed)
-        (output / f"T{i:02}.raw").write_bytes(song[:frames*FRAME])
-        report.append([f"{i:02}", name, frames, f"{frames/hz:.2f}", frames*FRAME,
-                       sum(map(len, banks)), len(payload), allocated, len(song)//FRAME,
+        (output / f"T{i:02}.raw").write_bytes(song[:frames*width])
+        report.append([f"{i:02}", name, frames, f"{frames/hz:.2f}", frames*width,
+                       sum(map(len, banks)), len(payload), allocated, len(song)//width,
                        ceil(len(banks)/4)])
     if not report:
         raise ValueError("No songs selected for the floppy")
@@ -230,7 +230,7 @@ def resources(tracks, zx0, folder, output, hz):
     return files
 
 
-def build_disk(tracks, output, hz, *, static=False):
+def build_disk(tracks, output, hz, *, static=False, pit=False):
     start = perf_counter()
     asm = tool("V6ASM", r"v6asm\target\release\v6asm.exe")
     fdd = tool("V6FDD", r"v6asm\target\release\v6fdd.exe")
@@ -239,7 +239,7 @@ def build_disk(tracks, output, hz, *, static=False):
     output.mkdir(parents=True, exist_ok=True)
     gc_player(output)
     with TemporaryDirectory() as folder:
-        files = resources(tracks, zx0, Path(folder), output, hz)
+        files = resources(tracks, zx0, Path(folder), output, hz, FRAME + 4*pit)
     link_start = perf_counter()
     print("Assembling player and writing floppy...", flush=True)
 
@@ -252,7 +252,7 @@ def build_disk(tracks, output, hz, *, static=False):
     run(asm, GEL / "v6.asm", *flags,
         *(f"-DV6_{k}={v}" for k, v in features.items()), "-o", output / "v6.o")
     run(asm, HERE / "main.asm", *flags, "-I", output, "-I", HERE, f"-DHZ={hz}",
-        f"-DANIMATE={int(not static)}",
+        f"-DANIMATE={int(not static)}", f"-DPIT_VOICES={int(pit)}",
         "-o", output / "main.o")
     rom = output / "turbo.rom"
     run(clang, "-target", "i8080-unknown-v6clang", "-nostdlib", output / "main.o",

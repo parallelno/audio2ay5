@@ -16,7 +16,7 @@ from v6turbosound.packed import FRAME, HOME, tool
 from chips import RATE, render
 
 
-def check_ay_writes(request, tick_entry, song):
+def check_ay_writes(request, tick_entry, song, width):
     # Trace a short sample on the host instead of reading both chips on the 8080.
     with TemporaryDirectory() as folder:
         path = Path(folder) / "ay.txt"
@@ -39,22 +39,24 @@ def check_ay_writes(request, tick_entry, song):
             continue  # Interrupt accepted before this instruction executed.
         if line.startswith(marker):
             if tick is not None:
-                offset = tick % (len(song)//FRAME) * FRAME
+                offset = tick % (len(song)//width) * width
                 expected = []
                 for chip in (1, 0):
                     expected.append((0x15, 0xfe+chip))
                     for reg in reversed(range(11)):
                         expected.extend([(0x15, reg), (0x14, song[offset+chip*11+reg])])
+                if width > FRAME:
+                    expected.extend(zip((10, 10, 9, 9), song[offset+FRAME:offset+width]))
                 assert writes == expected, (tick, writes, expected)
                 checked += 1
             tick = int(line.split("HL=")[1][:4], 16)
             writes = []
-        elif line[8:13] in ("D3 14", "D3 15"):
+        elif line[8:13] in ("D3 14", "D3 15", "D3 0A", "D3 09"):
             writes.append((int(line[11:13], 16), int(line.split("A=")[1][:2], 16)))
     assert checked, "no complete TurboSound writes in emulator trace"
 
 
-def check(sock, stream, output, hz, video=None):
+def check(sock, stream, output, hz, width, video=None):
     def request(cmd, **data):
         packet = msgpack.packb(dict(cmd=cmd, data=data))
         sock.sendall(struct.pack("<I", len(packet)) + packet)
@@ -104,7 +106,7 @@ def check(sock, stream, output, hz, video=None):
     for i, row in enumerate(tracks):
         print(i, row["Track"], flush=True)
         song = (output / f"T{i:02}.raw").read_bytes()
-        length = len(song)//FRAME
+        length = len(song)//width
         assert length == int(row["Frames"])
         key = 0x27 if i == 10 else 48+i%10
         request(47, scancode=key, action=1)
@@ -117,7 +119,7 @@ def check(sock, stream, output, hz, video=None):
         else:
             raise AssertionError(("selection stalled", i, state, value("requested")))
         # Compare the live RAM windows with the packed file, not the decoded pages.
-        descriptor = value("ts_start", 2) + 4*FRAME + 2
+        descriptor = value("ts_start", 2) + 4*width + 2
         resident = bytearray()
         for bank in range(8):
             sectors = memory(descriptor+3*bank+2, 1)[0]
@@ -141,13 +143,13 @@ def check(sock, stream, output, hz, video=None):
             current = value("ticks", 2)
             count = (current-seen) & 65535
             assert count < 128, (seen, current, state)
-            # The player reads one column of the 22 GC pages per tick.
+            # The player reads one column of the GC pages per tick.
             # At most 96 future frames share each 256-byte page with this history.
-            pages = memory(0x6000, FRAME*256)
+            pages = memory(0x6000, width*256)
             for tick in range(seen, min(seen+count, limit)):
                 actual = pages[tick % 256::256]
-                offset = tick % length * FRAME
-                expected = song[offset:offset+FRAME]
+                offset = tick % length * width
+                expected = song[offset:offset+width]
                 assert actual == expected, (i, tick, actual.hex(), expected.hex())
                 if video:
                     audio.extend(actual)
@@ -170,7 +172,7 @@ def check(sock, stream, output, hz, video=None):
                 elapsed += state["cc"]
         if phase is None:
             assert memory(0x8000, 32768) == screen, "static screen changed during playback"
-        check_ay_writes(request, symbols["ts_tick"], song)
+        check_ay_writes(request, symbols["ts_tick"], song, width)
         assert reads() == loaded
         print(f"  {seen} ticks, {(seen-start)*3000000/elapsed:.3f} Hz")
     request(47, scancode=48+i%10, action=1)
@@ -180,7 +182,7 @@ def check(sock, stream, output, hz, video=None):
     return audio
 
 
-def preview(connection, stream, output, hz):
+def preview(connection, stream, output, hz, width):
     with TemporaryDirectory(dir=output) as folder:
         silent = Path(folder) / "video.mp4"
         ffmpeg = ["ffmpeg", "-v", "error", "-y"]
@@ -188,11 +190,13 @@ def preview(connection, stream, output, hz):
                                "-pix_fmt", "rgba", "-i", "-", "-vf", "scale=768:768:flags=neighbor",
                                "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "14", silent],
                               stdin=subprocess.PIPE) as encoder:
-            captured = check(connection, stream, output, hz, encoder.stdin)
+            captured = check(connection, stream, output, hz, width, encoder.stdin)
         if encoder.returncode:
             raise subprocess.CalledProcessError(encoder.returncode, encoder.args)
-        regs = np.frombuffer(captured, np.uint8).reshape(-1, 2, 11)
-        chips = [np.pad(regs[:, i], ((0, 0), (0, 5))) for i in range(2)]
+        regs = np.frombuffer(captured, np.uint8).reshape(-1, width)
+        chips = [np.pad(regs[:, i:i+11], ((0, 0), (0, 5))) for i in (0, 11)]
+        if width > FRAME:
+            chips.append(regs[:, FRAME:].view("<u2"))
         audio = render(hz, chips)
         assert np.max(np.abs(audio)) > 0
         subprocess.run([*ffmpeg, "-i", silent, "-f", "f32le", "-ar", str(RATE), "-ac", "1",
@@ -200,7 +204,7 @@ def preview(connection, stream, output, hz):
                         output / "turbo.mp4"], input=audio.astype("<f4").tobytes(), check=True)
 
 
-def run_disk(output, hz, video):
+def run_disk(output, hz, video, width=FRAME):
     emulator = tool("V6EMUL", r"v6emul\build\release\app\v6emul.exe")
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
@@ -220,8 +224,8 @@ def run_disk(output, hz, video):
                     time.sleep(0.05)
             with connection, connection.makefile("rb") as stream:
                 if video:
-                    preview(connection, stream, output, hz)
+                    preview(connection, stream, output, hz, width)
                 else:
-                    check(connection, stream, output, hz)
+                    check(connection, stream, output, hz, width)
         finally:
             process.terminate()
