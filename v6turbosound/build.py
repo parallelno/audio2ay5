@@ -1,9 +1,11 @@
-"""Build a bootable Vector-06C disk from 50 Hz audio2ay5 TurboSound files."""
+"""Build a bootable Vector-06C TurboSound disk at one selected rate."""
 import argparse
+from hashlib import sha256
 from pathlib import Path
 import struct
 import subprocess
 import sys
+from time import perf_counter
 
 import numpy as np
 
@@ -11,8 +13,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "source"))
+from audio2ay import decode as decode_audio
+from encode import backend, synth
 from turbosound import unpack_pt3
-from v6turbosound100hz.packed import FRAME, build_disk
+from v6turbosound.packed import FRAME, build_disk, cached
 
 BUILD = HERE / "build"
 DEFAULT = [ROOT / "results" / group / "01_synth_dual.ts"
@@ -22,59 +26,67 @@ SAMPLER = [ROOT / "results" / "turbo" / "long_chiptunes" / name for name in
 SAMPLER += [ROOT / "results" / "turbo" / "long_suno" / name for name in
             ("8-BitNostalgia.part01.ts", "Dungeon_Ore.part01.ts", "Goblins_Lair.ts",
              "Pixel_Hearthbeat.part01.ts", "The_Last_Pixel.ts")]
-HZ = 50
-CLIP_FRAMES = 11 * HZ
+EXPORTS = (".ts", ".m3u")
 MAX_TRACKS = 17
 
 
-def collection():
+def collection(hz):
     playlist = ROOT / "fdd_tracks.txt"
     entries = []
-    missing = []
     for number, line in enumerate(playlist.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         path = ROOT / line
-        if path.suffix.lower() in (".ts", ".m3u"):
-            candidates = (path,)
-        else:
+        if hz == 50 and not path.is_file() and path.suffix.lower() not in EXPORTS:
             export = ROOT / "results" / "turbo" / path.parent.name / path.name
-            candidates = (export.with_suffix(".m3u"), export.with_suffix(".ts"))
-            if not any(p.is_file() for p in candidates):
-                if not path.is_file():
-                    raise FileNotFoundError(f"{playlist.name}:{number}: missing audio or export: {line}")
-                missing.append(path)
-        entries.append((number, line, candidates))
-    if not 1 <= len(entries) <= MAX_TRACKS:
-        raise ValueError(f"{playlist.name}: select 1 to {MAX_TRACKS} tracks, got {len(entries)}")
-    if missing:
-        subprocess.run([sys.executable, "-u", ROOT / "source" / "batch_turbo.py", *missing],
-                       check=True)
-    tracks = []
-    for number, line, candidates in entries:
-        path = next((p for p in candidates if p.is_file()), None)
-        if path is None:
-            raise FileNotFoundError(f"{playlist.name}:{number}: missing TurboSound export: {line}")
-        tracks.append(path)
-    return tracks
+            path = next((p for p in (export.with_suffix(".m3u"), export.with_suffix(".ts"))
+                         if p.is_file()), path)
+        if not path.is_file():
+            raise FileNotFoundError(f"{playlist.name}:{number}: missing track: {line}")
+        entries.append(path)
+    return entries
 
 
-def read_tracks(paths, sampler=False):
-    tracks = []
-    for path in paths:
-        parts = [path]
-        if path.suffix.lower() == ".m3u":
-            parts = [path.parent / line for line in path.read_text(encoding="utf-8-sig").splitlines()
-                     if line and not line.startswith("#")]
-        song = b"".join(map(decode, parts))
-        if not song:
-            raise ValueError(f"Empty playlist: {path}")
+def read_tracks(paths, hz, sampler=False):
+    dependencies = []
+    xp = None
+
+    def convert(path):
+        nonlocal xp
+        start = perf_counter()
+        audio = decode_audio(path)
+        print(f"    Decode: {perf_counter()-start:.2f}s", flush=True)
+        start = perf_counter()
+        if xp is None:
+            xp = backend("auto")
+        print(f"    Synthesis: {xp.__name__} FFT", flush=True)
+        raw = synth(audio, "dual", xp, hz=hz).astype("uint8").tobytes()
+        print(f"    Synthesis: {perf_counter()-start:.2f}s", flush=True)
+        return [raw]
+
+    for i, path in enumerate(paths, 1):
+        print(f"[{i}/{len(paths)}] {hz} Hz: {path.name}", flush=True)
+        if path.suffix.lower() in EXPORTS:
+            parts = [path]
+            if path.suffix.lower() == ".m3u":
+                parts = [path.parent / line for line in path.read_text(encoding="utf-8-sig").splitlines()
+                         if line and not line.startswith("#")]
+            song = b"".join(map(decode, parts))
+            if not song:
+                raise ValueError(f"Empty playlist: {path}")
+        else:
+            if not dependencies:
+                sources = [Path(__file__), *(ROOT / "source" / f"{name}.py"
+                                             for name in ("audio2ay", "encode", "chips"))]
+                dependencies = [sha256(source.read_bytes()).digest() for source in sources]
+                dependencies.append(sha256(subprocess.check_output(["ffmpeg", "-version"])).digest())
+            song, = cached(BUILD, f"audio-{hz}hz", path.read_bytes(), dependencies,
+                           lambda path=path: convert(path))
         name = path.stem.split(".part")[0]
         if path.parent.name in ("long_chiptunes", "long_real"):
             name = path.parent.name[5:] + " " + name.split("_")[0]
-        tracks.append((name, song[:CLIP_FRAMES*FRAME] if sampler else song))
-    return tracks
+        yield name, song[:11*hz*FRAME] if sampler else song
 
 
 def decode(path):
@@ -92,14 +104,11 @@ def decode(path):
     return np.hstack(chips).astype(np.uint8).tobytes()
 
 
-def build(paths, sampler=False):
-    if not 1 <= len(paths) <= MAX_TRACKS:
-        raise ValueError(f"Select 1 to {MAX_TRACKS} tracks")
-    build_disk(read_tracks(paths, sampler), BUILD, HZ)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(description, *, testing=False):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--hz", type=int, choices=(50, 100), default=50)
+    if testing:
+        parser.add_argument("--video", action="store_true", help="record ten seconds per track")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sampler", action="store_true", help="ten 11-second excerpts")
     mode.add_argument("--collection", action="store_true", help="use fdd_tracks.txt")
@@ -107,5 +116,19 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if (args.sampler or args.collection) and args.tracks:
         parser.error("--sampler and --collection use their own playlists")
-    paths = collection() if args.collection else SAMPLER if args.sampler else args.tracks or DEFAULT
-    build(paths, args.sampler)
+    if args.sampler:
+        paths = SAMPLER
+    elif args.collection or (args.hz == 100 and not args.tracks):
+        paths = collection(args.hz)
+    else:
+        paths = args.tracks or DEFAULT
+    if not 1 <= len(paths) <= MAX_TRACKS:
+        parser.error(f"Select 1 to {MAX_TRACKS} tracks")
+    if args.hz != 50 and any(path.suffix.lower() in EXPORTS for path in paths):
+        parser.error("100 Hz requires original audio; TS/M3U exports and --sampler are 50 Hz only")
+    return args, paths, BUILD / f"{args.hz}hz"
+
+
+if __name__ == "__main__":
+    args, paths, output = arguments(__doc__)
+    build_disk(read_tracks(paths, args.hz, args.sampler), output, args.hz)

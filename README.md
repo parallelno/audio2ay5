@@ -8,20 +8,12 @@ No model weights, GPU or stems needed.
 
 ## Vector-06C TurboSound demo
 
-For the [100 Hz player](v6turbosound100hz/README.md), edit
-[fdd_tracks100hz.txt](fdd_tracks100hz.txt) and run `make fdd100hz` or
-`make run100hz`. It reconverts the original audio and keeps per-register
-ZX0 streams compressed in the RAM disks.
-
-The 50 Hz player uses the same compressed RAM playback with cached
-50 Hz TurboSound exports. To hear [synth changes](docs/format.md#50-hz-playback)
-on an existing playlist, rerun `convert_turbo.bat` on the source audio
-before rebuilding. `make` only converts missing exports.
-
-Edit [fdd_tracks.txt](fdd_tracks.txt) to select songs in playback order.
-From the repository root, `make` builds `v6turbosound\build\turbo.fdd`
-from the corresponding local TurboSound batch exports. `make run` builds it
-and launches the executable specified by `DEVECTOR`. For just the two
+Edit [fdd_tracks.txt](fdd_tracks.txt) to select original audio in playback order.
+Use `make` for 50 Hz or `make HZ=100` for 100 Hz. Each floppy has one rate,
+with separate outputs in `v6turbosound\build\50hz` and `v6turbosound\build\100hz`.
+Both builds cache synthesis and per-register ZX0 compression. `make run`
+or `make run HZ=100` builds and launches the executable specified by `DEVECTOR`.
+For just the two
 tracked songs, run `python v6turbosound\build.py`. See the
 [player guide](v6turbosound/README.md) for the toolchain, playback and video capture.
 

@@ -4,7 +4,7 @@
 .include "controls/v6_controls_consts.asm"
 .include "os/v6_fdd_macros.asm"
 .include "os/v6_fdc.asm"
-.include "build/disk.asm"
+.include "disk.asm"
 .include "player.asm"
 .include "loader.asm"
 
@@ -53,6 +53,37 @@ music_irq:
             ret
 
 animate:
+            .if HZ == 100
+            ; Spread the six meters and the wave over eight shorter ticks.
+            lda ticks
+            ani 7
+            cpi 6
+            jnc wave_tick
+            mov c, a
+            add a
+            add a
+            adi 0x83
+            mov b, a
+            mov a, c
+            cpi 3
+            jc first_meter
+            adi 8
+            inr b
+            inr b
+            inr b
+first_meter:
+            adi 8
+            mov e, a
+            mvi d, 0
+            lhld registers
+            dad d
+            xchg
+            mov h, b
+            jmp meter
+wave_tick:
+            rz
+            .endif
+            .if HZ == 50
             lhld registers
             lxi d, 8
             dad d
@@ -65,6 +96,7 @@ animate:
             xchg
             mvi h, 0x92
             call deck
+            .endif
             call ribbon
             lxi h, draw_count
             inr m
@@ -225,9 +257,11 @@ next_dot:
             jnz next_dot
             ret
 
+            .if HZ == 50
 deck:
             call meter
             call meter
+            .endif
 meter:
             ldax d
             inx d

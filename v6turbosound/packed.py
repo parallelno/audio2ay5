@@ -164,7 +164,8 @@ def resources(tracks, zx0, folder, output, hz):
             print("Floppy or selector full; ignoring remaining entries.")
             break
         print(f"Packing {name}", flush=True)
-        count, *streams = cached(output, "ZX0", song, dependencies, lambda: fit(song, zx0, folder))
+        count, *streams = cached(output.parent, f"ZX0-{hz}hz", song, dependencies,
+                                 lambda: fit(song, zx0, folder))
         frames = int(count)
         sizes, locations = layout(streams)
         banks = [bytearray(size) for size in sizes]
@@ -232,7 +233,7 @@ def build_disk(tracks, output, hz):
     fdd = tool("V6FDD", r"v6asm\target\release\v6fdd.exe")
     clang = tool("V6CLANG", r"v6clang\llvm-build\bin\clang.exe")
     zx0 = tool("SALVADOR", r"arcade2\tools\local\zx0\salvador.exe")
-    output.mkdir(exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     gc_player(output)
     with TemporaryDirectory() as folder:
         files = resources(tracks, zx0, Path(folder), output, hz)
@@ -240,17 +241,18 @@ def build_disk(tracks, output, hz):
     print("Assembling player and writing floppy...", flush=True)
 
     def run(*args):
-        subprocess.run(args, cwd=output.parent, check=True)
+        subprocess.run(args, cwd=output, check=True)
 
     flags = ["-I", GEL, "-D", "STACK_MAIN_PROGRAM_ADDR=0x7ffe", "-f", "obj"]
     features = dict(FDD=1, CONTROLS=1, INTERRUPTIONS=1, MUSIC=0, CHARS=1,
                     HERO=0, ROOMS=0, VFX=0)
     run(asm, GEL / "v6.asm", *flags,
         *(f"-DV6_{k}={v}" for k, v in features.items()), "-o", output / "v6.o")
-    run(asm, "main.asm", *flags, "-I", output, "-I", HERE, "-o", output / "main.o")
+    run(asm, HERE / "main.asm", *flags, "-I", output, "-I", HERE, f"-DHZ={hz}",
+        "-o", output / "main.o")
     rom = output / "turbo.rom"
     run(clang, "-target", "i8080-unknown-v6clang", "-nostdlib", output / "main.o",
-        output / "v6.o", r"-Wl,-Map,build\turbo.map", "-o", rom)
+        output / "v6.o", "-Wl,-Map,turbo.map", "-o", rom)
     end = re.search(r"(?m)^\s*([0-9a-f]+).*__bss_end =", (output / "turbo.map").read_text())
     if not end or int(end[1], 16) > 0x6000:
         raise ValueError("Program overlaps GC buffers")

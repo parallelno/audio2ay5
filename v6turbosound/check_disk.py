@@ -12,7 +12,7 @@ import msgpack
 import numpy as np
 from PIL import Image
 
-from v6turbosound100hz.packed import FRAME, HOME, tool
+from v6turbosound.packed import FRAME, HOME, tool
 from chips import RATE, render
 
 
