@@ -70,17 +70,31 @@ run_task:
             lxi d, GC_TASKS * 2
             dad d
             mov a, m
+            .if BANK_PORTS == 1
+            sta map_stream + 1
+            sta unmap_stream + 1
+            inx h
+            mov a, m
+map_stream: out 0
+            .endif
+            .if BANK_PORTS == 0
             out RAM_DISK0_PORT
             inx h
             mov a, m
             RAM_DISK_ON_BANK()
+            .endif
             mov h, b
             mov l, c
             shld gc_rewind + 1
             call v6_gc_scheduler_update
             xra a
+            .if BANK_PORTS == 1
+unmap_stream: out 0
+            .endif
+            .if BANK_PORTS == 0
             out RAM_DISK0_PORT
             RAM_DISK_ON_BANK()
+            .endif
             ret
 
 ; The PIT is not wired to the 8080 interrupt input. Latch both bytes and

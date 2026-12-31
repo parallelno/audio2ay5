@@ -88,7 +88,7 @@ def compress(song, zx0, folder, pool):
     return list(pool.map(register, range(FRAME)))
 
 
-def layout(streams, capacity=BANK):
+def layout(streams, capacity=BANK, *, banks_limit=BANKS):
     # A GC task uses LDAX, so its whole stream must fit one mapped window.
     banks = []
     locations = [None] * FRAME
@@ -97,7 +97,7 @@ def layout(streams, capacity=BANK):
         if size > capacity:
             return None
         bank = next((i for i, used in enumerate(banks) if used+size <= capacity), len(banks))
-        if bank == BANKS:
+        if bank == banks_limit:
             return None
         if bank == len(banks):
             banks.append(0)
@@ -152,11 +152,16 @@ def mapping(bank):
     return (cmd, 0) if bank < 4 else (0, cmd)
 
 
-def resources(tracks, zx0, folder, output, hz):
+def bank_port(bank):
+    return (0x10, 0x11, 0x20)[bank//4], 0xe0 | (bank % 4)
+
+
+def resources(tracks, zx0, folder, output, hz, artwork, full_song):
     scene = output / "SCENE.BIN"
     files = [scene]
     report = []
     tables = []
+    mapper = bank_port if full_song else mapping
     lba = 76  # 40 boot + 4 directory + 32 graphics sectors
     dependencies = [sha256(path.read_bytes()).digest() for path in (Path(__file__), zx0)]
     for name, song in tracks:
@@ -164,10 +169,19 @@ def resources(tracks, zx0, folder, output, hz):
             print("Floppy or selector full; ignoring remaining entries.")
             break
         print(f"Packing {name}", flush=True)
-        count, *streams = cached(output.parent, f"ZX0-{hz}hz", song, dependencies,
-                                 lambda: fit(song, zx0, folder))
-        frames = int(count)
-        sizes, locations = layout(streams)
+        if not full_song:
+            count, *streams = cached(output.parent, f"ZX0-{hz}hz", song, dependencies,
+                                     lambda: fit(song, zx0, folder))
+            frames = int(count)
+            sizes, locations = layout(streams)
+        else:
+            frames = len(song)//FRAME
+            with ThreadPoolExecutor(max_workers=min(FRAME, os.cpu_count() or 1)) as pool:
+                streams = compress(song, zx0, folder, pool)
+            placement = layout(streams, banks_limit=12)
+            if not placement:
+                raise ValueError("Full song does not fit three RAM disks")
+            sizes, locations = placement
         banks = [bytearray(size) for size in sizes]
         for (bank, addr), data in zip(locations, streams, strict=True):
             offset = addr - 0x8000
@@ -178,7 +192,7 @@ def resources(tracks, zx0, folder, output, hz):
         loads = []
         for bank, data in enumerate(banks):
             count = ceil(len(data)/1024)
-            a, b = mapping(bank)
+            a, b = mapper(bank)
             loads.append(f"    .byte {a},{b},{count}")
             payload.extend(data.ljust(count*1024, b"\0"))
         allocated = ceil(len(payload)/2048)*2048
@@ -187,7 +201,7 @@ def resources(tracks, zx0, folder, output, hz):
             continue
         i = len(report)
         tables += [f"track_{i}:", "    .word " + ",".join(str(addr) for _, addr in locations),
-                   "    .byte " + ",".join(str(x) for bank, _ in locations for x in mapping(bank)),
+                   "    .byte " + ",".join(str(x) for bank, _ in locations for x in mapper(bank)),
                    f"    .word {lba}", *loads, "    .byte 0,0,0"]
         lba += allocated//1024
         packed = output / f"T{i:02}.ZX0"
@@ -206,7 +220,7 @@ def resources(tracks, zx0, folder, output, hz):
         writer.writerows(report)
     count = len(report)
     keys = min(count, 10)
-    scene.write_bytes(screen(keys))
+    scene.write_bytes(screen(keys) if artwork is None else artwork)
     divisor = 1500000//hz
     # At high rates, cap graphics work even when the PIT has ample time.
     slices = 14 if hz == 50 else 4
@@ -216,6 +230,9 @@ def resources(tracks, zx0, folder, output, hz):
              "track_starts: .word " + ",".join(f"track_{i}" for i in range(count)),
              'scene_name: .text "SCENE   BIN"', "resources:",
              "    FDD_LOAD_PARAMS(scene_name, RAM_DISK_OFF_CMD, 0x8000, 32768)"]
+    if full_song:
+        (output / "disk.asm").write_text("\n".join(lines) + "\n")
+        return files
     for symbol, text in [("select_label", f"{hz} HZ SELECT TRACK 0-{keys-1}"),
                          ("loading_label", "LOADING MUSIC")]:
         lines.append(f"{symbol}: .byte " + ",".join(map(str, label(text))))
@@ -230,7 +247,7 @@ def resources(tracks, zx0, folder, output, hz):
     return files
 
 
-def build_disk(tracks, output, hz, *, static=False):
+def build_disk(tracks, output, hz, *, static=False, standalone_main=None, artwork=None):
     start = perf_counter()
     asm = tool("V6ASM", r"v6asm\target\release\v6asm.exe")
     fdd = tool("V6FDD", r"v6asm\target\release\v6fdd.exe")
@@ -239,7 +256,7 @@ def build_disk(tracks, output, hz, *, static=False):
     output.mkdir(parents=True, exist_ok=True)
     gc_player(output)
     with TemporaryDirectory() as folder:
-        files = resources(tracks, zx0, Path(folder), output, hz)
+        files = resources(tracks, zx0, Path(folder), output, hz, artwork, standalone_main is not None)
     link_start = perf_counter()
     print("Assembling player and writing floppy...", flush=True)
 
@@ -251,15 +268,17 @@ def build_disk(tracks, output, hz, *, static=False):
                     HERO=0, ROOMS=0, VFX=0)
     run(asm, GEL / "v6.asm", *flags,
         *(f"-DV6_{k}={v}" for k, v in features.items()), "-o", output / "v6.o")
-    run(asm, HERE / "main.asm", *flags, "-I", output, "-I", HERE, f"-DHZ={hz}",
+    run(asm, standalone_main or HERE / "main.asm", *flags, "-I", output, "-I", HERE, f"-DHZ={hz}",
+        f"-DBANK_PORTS={int(standalone_main is not None)}",
         f"-DANIMATE={int(not static)}",
         "-o", output / "main.o")
     rom = output / "turbo.rom"
     run(clang, "-target", "i8080-unknown-v6clang", "-nostdlib", output / "main.o",
         output / "v6.o", "-Wl,-Map,turbo.map", "-o", rom)
     end = re.search(r"(?m)^\s*([0-9a-f]+).*__bss_end =", (output / "turbo.map").read_text())
-    if not end or int(end[1], 16) > 0x6000:
-        raise ValueError("Program overlaps GC buffers")
+    buffer_start = 0x4000 if standalone_main is not None else 0x6000
+    if not end or int(end[1], 16) > buffer_start:
+        raise ValueError("Program overlaps graphics or GC buffers")
     image = output / "turbo.fdd"
     run(fdd, "--boot", rom, *(arg for p in files for arg in ("-i", p)), "-o", image)
     raw = image.read_bytes()

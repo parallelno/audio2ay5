@@ -54,7 +54,7 @@ def check_ay_writes(request, tick_entry, song):
     assert checked, "no complete TurboSound writes in emulator trace"
 
 
-def check(sock, stream, output, hz, video=None):
+def boot(sock, stream, output):
     def request(cmd, **data):
         packet = msgpack.packb(dict(cmd=cmd, data=data))
         sock.sendall(struct.pack("<I", len(packet)) + packet)
@@ -89,6 +89,11 @@ def check(sock, stream, output, hz, video=None):
     for key in (0x70, 0x71):
         request(47, scancode=key, action=0)
     request(6)
+    return request, run, memory, symbols, value, reads
+
+
+def check(sock, stream, output, hz, video=None):
+    request, run, memory, symbols, value, reads = boot(sock, stream, output)
     for _ in range(1500):
         state = run(1)
         if value("selection_ready"):
@@ -200,7 +205,7 @@ def preview(connection, stream, output, hz):
                         output / "turbo.mp4"], input=audio.astype("<f4").tobytes(), check=True)
 
 
-def run_disk(output, hz, video):
+def run_disk(output, hz, video, *, checker=check):
     emulator = tool("V6EMUL", r"v6emul\build\release\app\v6emul.exe")
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
@@ -222,6 +227,6 @@ def run_disk(output, hz, video):
                 if video:
                     preview(connection, stream, output, hz)
                 else:
-                    check(connection, stream, output, hz)
+                    checker(connection, stream, output, hz)
         finally:
             process.terminate()

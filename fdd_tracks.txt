@@ -1,3 +1,1 @@
-samples\long_real2\Discoteka Avaria - Novogodnya.m4a
-samples\long_real2\Portal-Still Alive.m4a
-samples\long_real2\Beyond the Machine.mp3
+samples\voice\audio2ay5-turbo sound.m4a
